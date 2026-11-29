@@ -166,7 +166,7 @@ if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
 #----------------------------------------PAGES------------------------------------------
 
 # PAGE 1 — Business case and data
-if page == "Paris":
+if page == "Business case and data":
     # TODO: Replace the brackets, then uncomment these lines.
     # st.write("[Who makes what decision? What would they do differently with a prediction?]")
     # st.write("[Where did the data come from? What does one row represent?]")
