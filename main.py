@@ -166,7 +166,7 @@ if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
 #----------------------------------------PAGES------------------------------------------
 
 # PAGE 1 — Business case and data
-if page == "Business case and data":
+if page == "Business Case and Data":
     st.subheader("Hidden Gems of Paris: what *should* this restaurant be rated?")
 
     st.markdown("""
