@@ -32,10 +32,17 @@ from sklearn.tree import DecisionTreeRegressor
 # Keep this browser session open while comparing runs. Share results using W&B on page 5.
 # The PyTorch, TabPFN, SHAP and W&B imports sit next to the code that uses them.
 # Install those packages when working on those sections: pip install torch tabpfn shap wandb
-CSV_FILE = ""        # TODO: Put the CSV in the repo and enter its relative path here.
-TARGET = ""          # TODO: Exact name of the numeric column we want to predict.
-FEATURES = []        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
-TARGET_UNIT = ""     # TODO: What is one unit of the target? Use that unit to explain MAE.
+CSV_FILE = "paris_restaurants.csv"        # TODO: Put the CSV in the repo and enter its relative path here.
+TARGET = "avg_rating"          # TODO: Exact name of the numeric column we want to predict.
+FEATURES = [
+    "price_level", "cuisine", "num_cuisines", "arrondissement", "latitude", "longitude",
+    "km_to_landmark", "claimed", "vegetarian_friendly", "vegan_options", "gluten_free",
+    "serves_breakfast", "serves_brunch", "late_night", "serves_drinks", "reservations",
+    "table_service", "outdoor_seating", "takeout", "delivery", "serves_alcohol",
+    "wheelchair_accessible", "free_wifi", "hours_listed", "open_days_per_week",
+    "open_hours_per_week",
+]        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
+TARGET_UNIT = "stars"     # TODO: What is one unit of the target? Use that unit to explain MAE.
 WANDB_PROJECT = ""   # TODO: Team's W&B project name. Sign in locally with: wandb login
 
 
