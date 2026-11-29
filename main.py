@@ -1,3 +1,14 @@
+# CHECK THE WEBPAGE, PASTE INTO TERMINAL: py -3.12 -m streamlit run main.py
+#MAKE SURE THE CODE IS UP TO DATE: git pull
+
+#PUSH TO GITHUB (ONE BY ONE IN TERMINAL)
+#git add .
+#git commit -m "Updated the predictions page"
+#git pull --rebase
+#git push
+
+
+
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -13,9 +24,12 @@ from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
 # START HERE. Search for TODO to find the team's blanks.
+
+
+#-------------BELOW IS FOR MACHINE LEARNING, PAGES 3 4 5---------------------------
+
 # Team workflow: fill in the data below, train each model on page 3, then use pages 4 and 5.
 # Keep this browser session open while comparing runs. Share results using W&B on page 5.
-# Run locally: py -3.12 -m streamlit run main.py
 # The PyTorch, TabPFN, SHAP and W&B imports sit next to the code that uses them.
 # Install those packages when working on those sections: pip install torch tabpfn shap wandb
 CSV_FILE = ""        # TODO: Put the CSV in the repo and enter its relative path here.
@@ -24,6 +38,9 @@ FEATURES = []        # TODO: Column names known BEFORE the outcome. Exclude IDs 
 TARGET_UNIT = ""     # TODO: What is one unit of the target? Use that unit to explain MAE.
 WANDB_PROJECT = ""   # TODO: Team's W&B project name. Sign in locally with: wandb login
 
+
+
+#----------------------MAIN SETUP-----------------------------------------------
 st.set_page_config(page_title="Data Science Final", layout="wide")
 st.sidebar.title("Data Science Final")
 page = st.sidebar.selectbox("Page", [
@@ -32,12 +49,18 @@ page = st.sidebar.selectbox("Page", [
 ])
 st.title(page)
 
+#------------------------------LOAD DATA----------------------------------------------
+
 # Shared data. Every page uses the same rows, inputs and target.
 csv_path = Path(__file__).parent / CSV_FILE
 df = pd.read_csv(csv_path) if CSV_FILE and csv_path.is_file() else None
 if CSV_FILE and df is None:
     st.warning(f"Could not find {CSV_FILE}. Check CSV_FILE at the top of main.py.")
 
+
+
+
+#------------------------------CAN IGNORE----------------------------------------------------
 # Keep fitted models when switching pages. Start fresh if the file or column choices change.
 data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, TARGET, tuple(FEATURES))
 if st.session_state.get("data_key") != data_key:
@@ -53,7 +76,7 @@ def encode_inputs(rows, columns=None):
     encoded = pd.get_dummies(rows, dtype=float)
     return encoded if columns is None else encoded.reindex(columns=columns, fill_value=0)
 
-
+#---------------------------------IGNORE FOR NOW------------------------------
 def train_network(X, y):
     # Lab 07 regression notebook: https://colab.research.google.com/drive/1MgEzhF3nPEEc2jMXaaHNGbnHCn3Gyfke
     import torch
@@ -129,6 +152,11 @@ if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
     X_train_raw, X_val_raw, y_train, y_val = train_test_split(X_pool, y_pool, test_size=0.2, random_state=42)
     X_train = encode_inputs(X_train_raw)
     X_val = encode_inputs(X_val_raw, X_train.columns)
+
+
+
+
+#----------------------------------------PAGES------------------------------------------
 
 # PAGE 1 — Business case and data
 if page == "Business Case and Data":
