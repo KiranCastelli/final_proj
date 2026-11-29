@@ -192,6 +192,24 @@ on Kaggle, scraped in May 2021. We kept **Paris restaurants with a rating and at
 - **Left out on purpose:** awards, popularity rank, food/service scores and review counts.
   They are calculated from reviews, so using them would give away the answer.
 """)
+    if df is not None:
+        c1, c2, c3 = st.columns(3)
+        c1.metric("Restaurants", f"{len(df):,}")
+        c2.metric("Features", len(FEATURES))
+        c3.metric("Average rating", f"{df[TARGET].mean():.2f} stars")
+
+        st.dataframe(df.head())
+                # Our cleaning filled missing attributes with "Unknown" instead of blanks.
+        unknown = (df == "Unknown").sum()
+        unknown = unknown[unknown > 0].sort_values(ascending=False)
+        st.write("“Unknown” values per column", unknown)
+
+        st.markdown("""
+**Missing values.** TripAdvisor does not list every attribute for every restaurant
+(for example, reservations are unknown for about 60% of places). Instead of dropping those rows,
+we keep **"Unknown" as its own category**. For 1,779 restaurants with no opening hours, we used the
+median hours and flagged them with `hours_listed = No`.
+""")
 # ==========================================
 # PAGE 2 — DATA VISUALIZATION
 # The final example uses a correlation heatmap.
