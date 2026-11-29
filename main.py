@@ -1,61 +1,317 @@
+from pathlib import Path
+
 import matplotlib.pyplot as plt
+import numpy as np
 import pandas as pd
 import seaborn as sns
 import streamlit as st
 from sklearn.ensemble import RandomForestRegressor
-from sklearn.inspection import permutation_importance
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import train_test_split
-from sklearn.neural_network import MLPRegressor
+from sklearn.model_selection import GridSearchCV, KFold, train_test_split
+from sklearn.preprocessing import StandardScaler
 from sklearn.tree import DecisionTreeRegressor
 
-# Uncomment these imports when your team installs tabpfn and wandb.
-# from tabpfn import TabPFNRegressor
-# import wandb
+# START HERE. Search for TODO to find the team's blanks.
+# Team workflow: fill in the data below, train each model on page 3, then use pages 4 and 5.
+# Keep this browser session open while comparing runs. Share results using W&B on page 5.
+# Run locally: py -3.12 -m streamlit run main.py
+# The PyTorch, TabPFN, SHAP and W&B imports sit next to the code that uses them.
+# Install those packages when working on those sections: pip install torch tabpfn shap wandb
+CSV_FILE = ""        # TODO: Put the CSV in the repo and enter its relative path here.
+TARGET = ""          # TODO: Exact name of the numeric column we want to predict.
+FEATURES = []        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
+TARGET_UNIT = ""     # TODO: What is one unit of the target? Use that unit to explain MAE.
+WANDB_PROJECT = ""   # TODO: Team's W&B project name. Sign in locally with: wandb login
 
 st.set_page_config(page_title="Data Science Final", layout="wide")
 st.sidebar.title("Data Science Final")
 page = st.sidebar.selectbox("Page", [
-    "Business Case and Data",
-    "Data Visualization",
-    "Model Predictions",
-    "Feature Importance",
-    "Hyperparameter Tuning",
-    "Conclusion",
+    "Business Case and Data", "Data Visualization", "Model Predictions",
+    "Feature Importance", "Hyperparameter Tuning", "Conclusion",
 ])
+st.title(page)
 
-# Load the team's dataset here once so every page can use the same DataFrame.
+# Shared data. Every page uses the same rows, inputs and target.
+csv_path = Path(__file__).parent / CSV_FILE
+df = pd.read_csv(csv_path) if CSV_FILE and csv_path.is_file() else None
+if CSV_FILE and df is None:
+    st.warning(f"Could not find {CSV_FILE}. Check CSV_FILE at the top of main.py.")
 
+# Keep fitted models when switching pages. Start fresh if the file or column choices change.
+data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, TARGET, tuple(FEATURES))
+if st.session_state.get("data_key") != data_key:
+    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[])
+
+model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "TabPFN"]
+models = st.session_state.models
+scores = st.session_state.scores
+
+
+def encode_inputs(rows, columns=None):
+    # One column per category. Use the training columns for validation, test and new inputs.
+    encoded = pd.get_dummies(rows, dtype=float)
+    return encoded if columns is None else encoded.reindex(columns=columns, fill_value=0)
+
+
+def train_network(X, y):
+    # Lab 07 regression notebook: https://colab.research.google.com/drive/1MgEzhF3nPEEc2jMXaaHNGbnHCn3Gyfke
+    import torch
+    from torch import nn
+    from torch.utils.data import DataLoader, TensorDataset
+
+    # Fit both scalers on training rows only. Save them to undo target scaling for predictions.
+    torch.manual_seed(42)
+    x_scaler, y_scaler = StandardScaler(), StandardScaler()
+    x_tensor = torch.tensor(x_scaler.fit_transform(X), dtype=torch.float32)
+    y_tensor = torch.tensor(y_scaler.fit_transform(y.to_frame()), dtype=torch.float32)
+    batches = DataLoader(TensorDataset(x_tensor, y_tensor), batch_size=32, shuffle=True)
+
+    # Each row has X.shape[1] inputs. Two hidden layers feed one numeric prediction.
+    net = nn.Sequential(
+        nn.Linear(X.shape[1], 64), nn.ReLU(), nn.Dropout(0.2),
+        nn.Linear(64, 32), nn.ReLU(), nn.Linear(32, 1),
+    )
+    loss_fn = nn.MSELoss()
+    optimizer = torch.optim.Adam(net.parameters(), lr=0.001)
+    net.train()
+    for epoch in range(100):
+        for xb, yb in batches:
+            optimizer.zero_grad()
+            loss = loss_fn(net(xb), yb)
+            loss.backward()
+            optimizer.step()
+    net.eval()
+    return net, x_scaler, y_scaler
+
+
+def predict(name, model, X):
+    if name == "Deep Neural Network":
+        import torch
+
+        net, x_scaler, y_scaler = model
+        with torch.no_grad():
+            scaled = net(torch.tensor(x_scaler.transform(X), dtype=torch.float32)).numpy()
+        return y_scaler.inverse_transform(scaled).ravel()
+    return model.predict(X)
+
+
+def evaluate(actual, predicted):
+    return {"MAE": mean_absolute_error(actual, predicted),
+            "MSE": mean_squared_error(actual, predicted), "R²": r2_score(actual, predicted)}
+
+
+if page not in ("Business Case and Data", "Conclusion"):
+    if df is None or not TARGET or not FEATURES:
+        st.info("Fill in CSV_FILE, TARGET and FEATURES at the top of main.py to use this page.")
+        st.stop()
+    missing = [col for col in [TARGET, *FEATURES] if col not in df.columns]
+    if missing or TARGET in FEATURES or len(set(FEATURES)) != len(FEATURES):
+        st.error(f"Check the feature and target names. Missing columns: {missing}. Each name must appear once.")
+        st.stop()
+
+    # Template choice: drop rows missing a selected value. TODO: justify this for your data.
+    data = df[[*FEATURES, TARGET]].copy()
+    data[TARGET] = pd.to_numeric(data[TARGET], errors="coerce")
+    data = data.replace([np.inf, -np.inf], np.nan).dropna()
+    if data.empty:
+        st.warning("No complete rows with a numeric target. Check the data and target.")
+        st.stop()
+
+if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
+    # Lab 04: https://colab.research.google.com/drive/1080Ggx3z3e0hFsT6GLRUxjoTIMJ3YkAE
+    # Lab 04 starts with an 80/20 split. Reserve part of the 80% for model selection.
+    # All five models get the same rows. Open the final 20% only after choosing a winner.
+    if len(data) < 10:
+        st.warning("Use at least 10 complete rows for the train, validation and test split.")
+        st.stop()
+    X_pool, X_test_raw, y_pool, y_test = train_test_split(data[FEATURES], data[TARGET], test_size=0.2, random_state=42)
+    X_train_raw, X_val_raw, y_train, y_val = train_test_split(X_pool, y_pool, test_size=0.2, random_state=42)
+    X_train = encode_inputs(X_train_raw)
+    X_val = encode_inputs(X_val_raw, X_train.columns)
+
+# PAGE 1 — Business case and data
 if page == "Business Case and Data":
-    st.title("Business Case and Data")
-    # Explain who will use the prediction and what decision it helps them make.
-    # Give the data source, explain what one row represents, and preview the target and inputs.
+    # TODO: Replace the brackets, then uncomment these lines.
+    # st.write("[Who makes what decision? What would they do differently with a prediction?]")
+    # st.write("[Where did the data come from? What does one row represent?]")
+    # st.write("[Define the target, its units and the inputs available at decision time.]")
+    if df is not None:
+        st.dataframe(df.head())
+        st.write("Missing values per column", df.isna().sum())
+        # TODO: Explain any missing values or exclusions that matter for the analysis.
 
+# PAGE 2 — Visualization. The final example uses a correlation heatmap.
 elif page == "Data Visualization":
-    st.title("Data Visualization")
-    # Plot the target's distribution and its relationship with relevant inputs.
-    # Under each chart, explain one pattern that matters for the business question.
+    fig, ax = plt.subplots()
+    sns.histplot(data=data, x=TARGET, ax=ax)
+    st.pyplot(fig)
+    plt.close(fig)
+    # TODO: Describe the distribution, then uncomment.
+    # st.write("Most [target] values fall between [...] and [...].")
 
+    feature = st.selectbox("Compare the target with", FEATURES)
+    fig, ax = plt.subplots()
+    if pd.api.types.is_numeric_dtype(data[feature]):
+        sns.scatterplot(data=data, x=feature, y=TARGET, ax=ax)
+    else:
+        sns.boxplot(data=data, x=feature, y=TARGET, ax=ax)
+        ax.tick_params(axis="x", labelrotation=45)
+    st.pyplot(fig)
+    plt.close(fig)
+    # TODO: Replace the brackets with an observation from the selected chart.
+    # st.write("For [feature], we see [...]. This matters because [...].")
+
+    numeric = data.select_dtypes(include="number")
+    if len(numeric.columns) > 1:
+        fig, ax = plt.subplots()
+        sns.heatmap(numeric.corr(), annot=True, fmt=".2f", cmap="coolwarm", ax=ax)
+        st.pyplot(fig)
+        plt.close(fig)
+
+
+# PAGE 3 — Predict the same numeric target with all five models.
 elif page == "Model Predictions":
-    st.title("Model Predictions")
-    # Predict the same numeric target with at least five models. Suggested lineup:
-    # linear regression, decision tree, random forest, a deep neural network
-    # (MLPRegressor with multiple hidden layers), and a tabular foundation model (TabPFN).
-    # Let users enter input values, choose a model, and see its prediction in the target's units.
+    choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
+    name = st.selectbox("Model", choices)
+    if name != "Tuned Random Forest" and st.button("Train selected model"):
+        try:
+            if name == "Deep Neural Network":
+                model = train_network(X_train, y_train)
+            else:
+                if name == "Linear Regression":
+                    model = LinearRegression()  # Lab 04: fit a linear baseline.
+                elif name == "Decision Tree":
+                    # Lab 06: https://colab.research.google.com/drive/1VK_sQIH9VfEE1Z8e5CtJIbdu4ASAvxXk
+                    # Lab 06 uses depth 3 to illustrate a small tree. Use regression for this target.
+                    model = DecisionTreeRegressor(max_depth=3, random_state=42)
+                elif name == "Random Forest":
+                    # Lab 07 regression baseline: average the predictions of 100 trees.
+                    model = RandomForestRegressor(n_estimators=100, random_state=42)
+                else:
+                    # Lesson 14: https://colab.research.google.com/drive/1ShJZCAd3XwiSXcLJKfq9xSCOv8KrfZCO
+                    # On first use, follow the package prompt for access to the model weights.
+                    # Configure your own credentials locally.
+                    from tabpfn import TabPFNRegressor
 
+                    model = TabPFNRegressor(device="cpu")
+                model.fit(X_train, y_train)
+            scores[name] = evaluate(y_val, predict(name, model, X_val))
+            models[name] = model
+        except ImportError as error:
+            st.error(f"Install the missing model dependency first: {error}")
+        except Exception as error:
+            if name != "TabPFN":
+                raise
+            st.error(f"TabPFN could not complete this run: {error}")
+
+    if scores:
+        st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
+    if name in models:
+        # TODO: Try one realistic case and explain what the predicted value means.
+        with st.form("new_prediction"):
+            values = {}
+            for col in FEATURES:
+                if pd.api.types.is_numeric_dtype(X_train_raw[col]):
+                    values[col] = st.number_input(col, value=float(X_train_raw[col].median()))
+                else:
+                    values[col] = st.selectbox(col, X_train_raw[col].unique())
+            if st.form_submit_button("Predict"):
+                row = encode_inputs(pd.DataFrame([values]), X_train.columns)
+                st.metric(f"Predicted {TARGET}", f"{predict(name, models[name], row)[0]:,.2f} {TARGET_UNIT}")
+
+# PAGE 4 — Explain the team's fitted forest, using the same features as its predictions.
 elif page == "Feature Importance":
-    st.title("Feature Importance")
-    # Rank the inputs that drive the chosen model's predictions, e.g. with permutation importance.
-    # Explain what the top features mean for the decision introduced on the first page.
+    if "Random Forest" not in models:
+        st.info("Train Random Forest on the Model Predictions page first.")
+        st.stop()
+    forest = models["Random Forest"]
+    importance = pd.Series(forest.feature_importances_, index=X_train.columns)
+    st.write("Random forest feature importance")
+    st.bar_chart(importance.nlargest(10))
+    # TODO: Name the strongest inputs. This ranking gives strength, not direction.
+    # st.write("[Feature] ranked first. One reason it may help predict [target] is [...].")
+    # The final's SHAP example uses a waterfall for one row. Bars move its prediction
+    # up or down from the baseline. Explain one of those changes in the target's units.
+    row_number = st.selectbox("Validation row to explain", range(len(X_val)))
+    if st.button("Show SHAP waterfall"):
+        try:
+            import shap
 
+            explanation = shap.TreeExplainer(forest)(X_val.iloc[[row_number]])
+            shap.plots.waterfall(explanation[0], show=False)
+            fig = plt.gcf()
+            st.pyplot(fig)
+            plt.close(fig)
+        except ImportError:
+            st.error("Install shap to show the waterfall.")
+
+# PAGE 5 — Tune settings, track experiments in W&B, and select the best model.
 elif page == "Hyperparameter Tuning":
-    st.title("Hyperparameter Tuning")
-    # Track each model's settings and validation scores in Weights & Biases (wandb).
-    # Compare runs on the same validation data and explain why the best settings won.
-    # Report the selected model's final error on the held-out test set.
+    # Lesson 13: https://colab.research.google.com/drive/1RlLs0XWfbePp_wkb-jLmwSdUtCyJvPWp
+    # Same forest grid as the lesson. A numeric target uses KFold and MAE.
+    # TODO: Explain which settings you compared and why lower MAE suits the decision.
+    # st.write("We chose MAE because a typical error of [value] [units] would mean [...].")
+    if st.button("Run random forest grid search"):
+        grid = GridSearchCV(
+            RandomForestRegressor(random_state=42),
+            {"n_estimators": [100, 300, 600], "max_depth": [None, 5, 15]},
+            cv=KFold(n_splits=5, shuffle=True, random_state=42),
+            scoring="neg_mean_absolute_error",
+        )
+        grid.fit(X_train, y_train)
+        # sklearn negates MAE for scoring. Flip the sign back to display the error.
+        st.session_state.grid_runs = [
+            {**params, "CV MAE": -score}
+            for params, score in zip(grid.cv_results_["params"], grid.cv_results_["mean_test_score"])
+        ]
+        models["Tuned Random Forest"] = grid.best_estimator_
+        scores["Tuned Random Forest"] = evaluate(y_val, grid.predict(X_val))
 
+    runs = st.session_state.grid_runs
+    if runs:
+        st.write("Grid search results", pd.DataFrame(runs).sort_values("CV MAE"))
+        # Lesson 10: https://app.notion.com/p/10-Weight-Biases-33a110d5df4d8154a629c16775dd2087
+        # One W&B run per experiment, with its settings and score. Click once after training.
+        # Set WANDB_PROJECT above and log in on your machine before clicking.
+        if st.button("Log current experiments to Weights & Biases"):
+            if not WANDB_PROJECT:
+                st.info("Fill in WANDB_PROJECT at the top of main.py first.")
+            else:
+                try:
+                    import wandb
+
+                    for trial in runs:
+                        params = {key: trial[key] for key in ("n_estimators", "max_depth")}
+                        with wandb.init(project=WANDB_PROJECT, config={"model": "Random Forest", **params}):
+                            wandb.log({"cv_mae": trial["CV MAE"]})
+                    # Record each trained model on the same validation split as well.
+                    for model_name, metrics in scores.items():
+                        with wandb.init(project=WANDB_PROJECT, name=model_name, config={"model": model_name, "target": TARGET}):
+                            wandb.log({"val_mae": metrics["MAE"], "val_mse": metrics["MSE"], "val_r2": metrics["R²"]})
+                    st.success("Grid and validation scores logged.")
+                except ImportError:
+                    st.error("Install wandb to log the experiments.")
+    # Compare on one validation split, including the best forest from the grid.
+    # TODO: Explain the winner here and use its final test MAE on the Conclusion page.
+    if scores:
+        comparison = pd.DataFrame(scores).T.sort_values("MAE")
+        st.write("Model comparison by validation MAE", comparison)
+    pending = [name for name in model_names if name not in scores]
+    if pending:
+        st.caption("Still to train on Model Predictions: " + ", ".join(pending))
+    if not pending and runs:
+        winner = comparison.index[0]
+        st.write("Lowest validation MAE:", winner)
+        if st.button("Evaluate the selected model on the final test set"):
+            X_test = encode_inputs(X_test_raw, X_train.columns)
+            st.write("Final test scores", evaluate(y_test, predict(winner, models[winner], X_test)))
+
+# PAGE 6 — Conclusion (writing only)
 elif page == "Conclusion":
-    st.title("Conclusion")
-    # Answer the original business question and recommend an action based on the results.
-    # Explain one limitation that affects when someone should rely on the prediction.
+    # TODO: Uncomment these lines and replace the brackets after all five models are compared.
+    # st.write("[Our user should ... because our analysis showed ...]")
+    # st.write("[Model] had a test MAE of [value and unit]. For our user, this means ...")
+    # How large is that error relative to the decision your user needs to make?
+    # Cite a chart or important feature, recommend an action, and give one limitation.
+    pass
