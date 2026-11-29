@@ -167,14 +167,19 @@ if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
 
 # PAGE 1 — Business case and data
 if page == "Business case and data":
-    # TODO: Replace the brackets, then uncomment these lines.
-    # st.write("[Who makes what decision? What would they do differently with a prediction?]")
-    # st.write("[Where did the data come from? What does one row represent?]")
-    # st.write("[Define the target, its units and the inputs available at decision time.]")
-    if df is not None:
-        st.dataframe(df.head())
-        st.write("Missing values per column", df.isna().sum())
-        # TODO: Explain any missing values or exclusions that matter for the analysis.
+    st.subheader("Hidden Gems of Paris: what *should* this restaurant be rated?")
+
+    st.markdown("""
+**The problem.** Star ratings drive where people eat, but they fail in two ways:
+- **Cold start:** a new restaurant has only a handful of reviews, so its rating is mostly noise.
+  Apps like Beli and TripAdvisor still have to decide where to rank it.
+- **Hype vs. quality:** some restaurants look great on paper but disappoint, while others are
+  better than they look. In Paris, places next to the Eiffel Tower or the Louvre can live off tourists.
+
+**Who uses our app.** Restaurant platforms can use our predicted rating to rank new restaurants
+until enough reviews arrive. Diners can compare a restaurant's real rating with its predicted
+rating to spot **hidden gems** (real > predicted) and **overrated** spots (real < predicted).
+""")
 
 # PAGE 2 — Visualization. The final example uses a correlation heatmap.
 elif page == "Data Visualization":
