@@ -172,7 +172,7 @@ if page == "Business Case and Data":
     st.markdown("""
 **The problem.** Star ratings drive where people eat, but they fail in two ways:
 - **Cold start:** a new restaurant has only a handful of reviews, so its rating is mostly noise.
-  Apps like Beli and TripAdvisor still have to decide where to rank it.
+  Apps like Yelp, Google Maps, TripAdvisor and Beli still have to decide where to rank it.
 - **Hype vs. quality:** some restaurants look great on paper but disappoint, while others are
   better than they look. In Paris, places next to the Eiffel Tower or the Louvre can live off tourists.
 
@@ -180,7 +180,18 @@ if page == "Business Case and Data":
 until enough reviews arrive. Diners can compare a restaurant's real rating with its predicted
 rating to spot **hidden gems** (real > predicted) and **overrated** spots (real < predicted).
 """)
+    st.markdown("""
+**The data.** [TripAdvisor European restaurants](https://www.kaggle.com/datasets/stefanoleone992/tripadvisor-european-restaurants)
+on Kaggle, scraped in May 2021. We kept **Paris restaurants with a rating and at least 20 reviews**.
+**One row = one restaurant.**
 
+- **Target:** `avg_rating`, the TripAdvisor rating from 1 to 5 **stars** (in 0.5 steps).
+- **Inputs (26):** price level, cuisine, arrondissement, location and distance to the nearest landmark,
+  dietary options, meals served, services (reservations, takeout, outdoor seating…) and opening hours.
+  These are all known **before** a restaurant gets reviews.
+- **Left out on purpose:** awards, popularity rank, food/service scores and review counts.
+  They are calculated from reviews, so using them would give away the answer.
+""")
 # PAGE 2 — Visualization. The final example uses a correlation heatmap.
 elif page == "Data Visualization":
     fig, ax = plt.subplots()
