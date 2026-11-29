@@ -181,33 +181,340 @@ until enough reviews arrive. Diners can compare a restaurant's real rating with 
 rating to spot **hidden gems** (real > predicted) and **overrated** spots (real < predicted).
 """)
 
-# PAGE 2 — Visualization. The final example uses a correlation heatmap.
+# ==========================================
+# PAGE 2 — DATA VISUALIZATION
+# ==========================================
+
 elif page == "Data Visualization":
-    fig, ax = plt.subplots()
-    sns.histplot(data=data, x=TARGET, ax=ax)
+
+    import matplotlib.pyplot as plt
+    import seaborn as sns
+    import pandas as pd
+    import numpy as np
+    import textwrap
+    import streamlit as st
+
+    TARGET = "avg_rating"
+
+    # ------------------------------------------
+    # 1. Clean price_level
+    # ------------------------------------------
+
+    def clean_price_level(value):
+        if pd.isna(value):
+            return "Unknown"
+
+        value = str(value).strip()
+        normalized = value.replace(" ", "")
+
+        price_mapping = {
+            "€": "Budget",
+            "€€": "Moderate",
+            "€€-€€€": "Moderate–Expensive",
+            "€€€-€€€€": "Expensive–Very Expensive",
+            "€€€": "Expensive",
+            "€€€€": "Very Expensive",
+            "": "Unknown",
+            "nan": "Unknown",
+            "None": "Unknown"
+        }
+
+        return price_mapping.get(normalized, value)
+
+    if "price_level" in data.columns:
+        data["price_level"] = data["price_level"].apply(
+            clean_price_level
+        )
+
+    # ------------------------------------------
+    # 2. Page Introduction
+    # ------------------------------------------
+
+    st.title("Data Visualization")
+
+    st.markdown("""
+    Explore the relationships between restaurant features
+    and average customer ratings.
+
+    These visualizations help us understand which factors
+    may influence restaurant quality.
+    """)
+
+    # ------------------------------------------
+    # 3. Rating Distribution
+    # ------------------------------------------
+
+    st.subheader("1. Distribution of Restaurant Ratings")
+
+    fig, ax = plt.subplots(figsize=(10, 5))
+
+    sns.histplot(
+        data=data,
+        x=TARGET,
+        bins=20,
+        kde=True,
+        color="steelblue",
+        ax=ax
+    )
+
+    ax.set_title("Distribution of Average Restaurant Ratings")
+    ax.set_xlabel("Average Rating")
+    ax.set_ylabel("Number of Restaurants")
+
+    plt.tight_layout()
     st.pyplot(fig)
     plt.close(fig)
-    # TODO: Describe the distribution, then uncomment.
-    # st.write("Most [target] values fall between [...] and [...].")
 
-    feature = st.selectbox("Compare the target with", FEATURES)
-    fig, ax = plt.subplots()
-    if pd.api.types.is_numeric_dtype(data[feature]):
-        sns.scatterplot(data=data, x=feature, y=TARGET, ax=ax)
+    # ------------------------------------------
+    # 4. Feature Selection
+    # ------------------------------------------
+
+    st.subheader("2. Explore Feature Relationships")
+
+    # Use only features that actually exist in the dataset
+    FEATURES = [
+        "price_level",
+        "main_cuisine",
+        "num_cuisines",
+        "arrondissement",
+        "latitude",
+        "longitude",
+        "distance_to_landmark",
+        "claimed",
+        "vegetarian_friendly",
+        "vegan_options",
+        "gluten_free",
+        "breakfast",
+        "brunch",
+        "late_night",
+        "drinks",
+        "reservations",
+        "table_service",
+        "outdoor_seating",
+        "takeout",
+        "delivery",
+        "alcohol",
+        "wheelchair_access",
+        "free_wifi",
+        "hours_listed",
+        "open_days_per_week",
+        "open_hours_per_week"
+    ]
+
+    FEATURES = [
+        feature for feature in FEATURES
+        if feature in data.columns
+        and feature != TARGET
+    ]
+
+    if not FEATURES:
+        st.warning("No matching features were found in the dataset.")
+
     else:
-        sns.boxplot(data=data, x=feature, y=TARGET, ax=ax)
-        ax.tick_params(axis="x", labelrotation=45)
-    st.pyplot(fig)
-    plt.close(fig)
-    # TODO: Replace the brackets with an observation from the selected chart.
-    # st.write("For [feature], we see [...]. This matters because [...].")
+        feature = st.selectbox(
+            "Select a feature to explore:",
+            FEATURES
+        )
 
-    numeric = data.select_dtypes(include="number")
-    if len(numeric.columns) > 1:
-        fig, ax = plt.subplots()
-        sns.heatmap(numeric.corr(), annot=True, fmt=".2f", cmap="coolwarm", ax=ax)
-        st.pyplot(fig)
-        plt.close(fig)
+        plot_data = data[[feature, TARGET]].dropna().copy()
+
+        # --------------------------------------
+        # 5. Numeric Feature Visualization
+        # --------------------------------------
+
+        if pd.api.types.is_numeric_dtype(plot_data[feature]):
+
+            st.write(
+                f"Relationship between {feature} and restaurant ratings"
+            )
+
+            # Sample data to improve performance
+            if len(plot_data) > 3000:
+                plot_data = plot_data.sample(
+                    n=3000,
+                    random_state=42
+                )
+
+            fig, ax = plt.subplots(figsize=(10, 5))
+
+            sns.regplot(
+                data=plot_data,
+                x=feature,
+                y=TARGET,
+                scatter_kws={
+                    "alpha": 0.4,
+                    "s": 20
+                },
+                line_kws={
+                    "color": "red"
+                },
+                ax=ax
+            )
+
+            ax.set_title(f"{feature} vs. Average Rating")
+            ax.set_xlabel(feature)
+            ax.set_ylabel("Average Rating")
+
+            plt.tight_layout()
+            st.pyplot(fig)
+            plt.close(fig)
+
+        # --------------------------------------
+        # 6. Categorical Feature Visualization
+        # --------------------------------------
+
+        else:
+
+            st.write(
+                f"Restaurant ratings across different {feature} categories"
+            )
+
+            # Keep only the 12 most common categories
+            top_categories = (
+                plot_data[feature]
+                .value_counts()
+                .head(12)
+                .index
+            )
+
+            plot_data = plot_data[
+                plot_data[feature].isin(top_categories)
+            ]
+
+            # Order price levels logically
+            if feature == "price_level":
+
+                price_order = [
+                    "Budget",
+                    "Moderate",
+                    "Moderate–Expensive",
+                    "Expensive",
+                    "Expensive–Very Expensive",
+                    "Very Expensive",
+                    "Unknown"
+                ]
+
+                category_order = [
+                    item for item in price_order
+                    if item in plot_data[feature].unique()
+                ]
+
+            else:
+                category_order = list(top_categories)
+
+            fig, ax = plt.subplots(figsize=(11, 6))
+
+            sns.boxplot(
+                data=plot_data,
+                x=feature,
+                y=TARGET,
+                order=category_order,
+                ax=ax
+            )
+
+            ax.set_title(f"Restaurant Ratings by {feature}")
+            ax.set_xlabel(feature.replace("_", " ").title())
+            ax.set_ylabel("Average Rating")
+
+            # Improve x-axis labels
+            labels = [
+                textwrap.fill(str(label), width=15)
+                for label in category_order
+            ]
+
+            ax.set_xticklabels(
+                labels,
+                rotation=0,
+                ha="center",
+                fontsize=9
+            )
+
+            plt.tight_layout()
+            st.pyplot(fig)
+            plt.close(fig)
+
+    # ------------------------------------------
+    # 7. Correlation Heatmap
+    # ------------------------------------------
+
+    st.subheader("3. Feature Correlation Heatmap")
+
+    numeric_features = data.select_dtypes(
+        include=np.number
+    ).columns.tolist()
+
+    if TARGET in numeric_features:
+
+        # Limit the heatmap to relevant numeric features
+        heatmap_features = [
+            feature for feature in FEATURES
+            if feature in numeric_features
+        ]
+
+        if TARGET not in heatmap_features:
+            heatmap_features.append(TARGET)
+
+        if len(heatmap_features) >= 2:
+
+            corr_data = data[heatmap_features]
+
+            # Sample for faster correlation calculation
+            if len(corr_data) > 10000:
+                corr_data = corr_data.sample(
+                    n=10000,
+                    random_state=42
+                )
+
+            corr_matrix = corr_data.corr()
+
+            fig, ax = plt.subplots(
+                figsize=(12, 9)
+            )
+
+            sns.heatmap(
+                corr_matrix,
+                annot=True,
+                cmap="coolwarm",
+                fmt=".2f",
+                center=0,
+                linewidths=0.5,
+                ax=ax
+            )
+
+            ax.set_title("Correlation Between Numeric Features")
+
+            plt.tight_layout()
+            st.pyplot(fig)
+            plt.close(fig)
+
+            # Show features most correlated with ratings
+            st.subheader("Features Most Correlated with Ratings")
+
+            target_corr = (
+                corr_matrix[TARGET]
+                .drop(TARGET)
+                .sort_values(
+                    key=abs,
+                    ascending=False
+                )
+            )
+
+            st.dataframe(
+                target_corr.rename(
+                    "Correlation with Average Rating"
+                ).to_frame(),
+                use_container_width=True
+            )
+
+        else:
+            st.info(
+                "Not enough numeric features for a correlation heatmap."
+            )
+
+    else:
+        st.warning(
+            "The target column avg_rating was not found."
+        )
 
 
 # PAGE 3 — Predict the same numeric target with all five models.
