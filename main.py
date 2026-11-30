@@ -123,7 +123,14 @@ def fit_limix(X, y):
     import json
     import torch
     from huggingface_hub import hf_hub_download
-    from ldm_limix import LimiXPredictor
+    from tempfile import gettempdir
+    from ldm_limix.inference.v1_0.predictor import LimiXPredictor
+
+    # ldm-limix 2.0.0 creates this directory even with disk caching disabled.
+    class CloudLimiXPredictor(LimiXPredictor):
+        class CacheManager(LimiXPredictor.CacheManager):
+            def __init__(self):
+                super().__init__(cache_dir=str(Path(gettempdir()) / "limix-inference"))
 
     checkpoint = hf_hub_download(
         "stable-ai/LimiX-1_2M", "LimiX-1_2M.ckpt", revision="94d0cac", token=False,
@@ -131,7 +138,7 @@ def fit_limix(X, y):
     config_file = files("ldm_limix").joinpath("config", "reg_default_noretrieval.json")
     config = json.loads(config_file.read_text(encoding="utf-8"))
     # One ensemble member and a small context keep CPU inference practical.
-    predictor = LimiXPredictor(
+    predictor = CloudLimiXPredictor(
         device=torch.device("cpu"), model_path=checkpoint, inference_config=config[:1],
     )
     context = X.sample(n=min(LIMIX_TRAIN_ROWS, len(X)), random_state=42)
