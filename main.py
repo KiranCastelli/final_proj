@@ -599,8 +599,9 @@ elif page == "Data Visualization":
 elif page == "Model Predictions":
     st.caption("Built with StableAI LimiX · [Model license](https://huggingface.co/stable-ai/LimiX-1_2M/blob/94d0cac/LICENSE)")
     choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
+    st.subheader("Choose a prediction model")
     name = st.selectbox("Model", choices)
-    if name != "Tuned Random Forest" and st.button("Train selected model"):
+    if name != "Tuned Random Forest" and st.button("Train selected model", type="primary"):
         progress = st.progress(10, text=f"Preparing {name}…")
         try:
             if name == "Deep Neural Network":
@@ -634,11 +635,63 @@ elif page == "Model Predictions":
                 raise
             st.error(f"LimiX-2M could not complete this run: {error}")
 
+    if name in models:
+        with st.container(border=True):
+            st.subheader("Predict a restaurant rating")
+            labels = {
+                "price_level": "Price range",
+                "km_to_landmark": "Distance to nearest landmark (km)",
+                "num_cuisines": "Number of cuisines",
+                "open_days_per_week": "Days open per week",
+                "open_hours_per_week": "Hours open per week",
+                "free_wifi": "Free Wi-Fi",
+                "takeout": "Takeout available",
+                "arrondissement": "Paris arrondissement",
+            }
+
+            def feature_label(col):
+                return labels.get(col, col.replace("_", " ").capitalize())
+
+            selected = st.multiselect(
+                "Details you want to specify", FEATURES,
+                default=["cuisine", "price_level", "arrondissement"],
+                format_func=feature_label, key="prediction_features",
+            )
+            st.caption("Click × to remove a detail. For details you leave open, we average predictions across sample restaurants.")
+
+            with st.form("new_prediction"):
+                values = {}
+                fields = st.columns(2)
+                for index, col in enumerate(selected):
+                    data_col = X_train_raw[col]
+                    label = feature_label(col)
+                    field = fields[index % len(fields)]
+                    if pd.api.types.is_numeric_dtype(data_col) and col != "arrondissement":
+                        values[col] = field.number_input(label, value=float(data_col.median()), key=f"predict_{col}")
+                    else:
+                        options = data_col.dropna().sort_values().unique()
+                        values[col] = field.selectbox(label, options, key=f"predict_{col}")
+                submitted = st.form_submit_button("Predict rating", type="primary")
+
+            if submitted:
+                if len(selected) == len(FEATURES):
+                    profiles = pd.DataFrame([values])
+                else:
+                    profiles = X_train_raw.sample(n=min(32, len(X_train_raw)), random_state=42).assign(**values)
+                with st.spinner(f"Predicting with {name}…"):
+                    encoded = encode_inputs(profiles, X_train.columns)
+                    rating = predict(name, models[name], encoded).mean()
+                st.success(f"**{rating:.2f} {TARGET_UNIT} out of 5** · {name}")
+    else:
+        st.info("Train the selected model to unlock the restaurant prediction form.")
+
     if scores:
         comparison = pd.DataFrame(scores).T
-        st.write("Validation scores (same rows for every model)", comparison)
+        st.subheader("Compare validation scores")
+        st.caption("All models were scored on the same restaurants.")
+        st.dataframe(comparison)
         metric = st.selectbox("Compare models by", ["MAE", "MSE", "R²"])
-        st.bar_chart(comparison[metric])
+        st.bar_chart(comparison[metric], color="#2AA198")
         run_urls = st.session_state.setdefault("validation_run_urls", {})
         pending = [model_name for model_name in scores if model_name not in run_urls]
         if st.button("Log validation scores to W&B", disabled=not pending):
@@ -670,19 +723,6 @@ elif page == "Model Predictions":
                 "**R²** measures how much squared error the model saves compared with predicting "
                 "the validation set's average rating for every restaurant. Higher is better."
             )
-    if name in models:
-        # TODO: Try one realistic case and explain what the predicted value means.
-        with st.form("new_prediction"):
-            values = {}
-            for col in FEATURES:
-                if pd.api.types.is_numeric_dtype(X_train_raw[col]):
-                    values[col] = st.number_input(col, value=float(X_train_raw[col].median()))
-                else:
-                    values[col] = st.selectbox(col, X_train_raw[col].unique())
-            if st.form_submit_button("Predict"):
-                row = encode_inputs(pd.DataFrame([values]), X_train.columns)
-                st.metric(f"Predicted {TARGET}", f"{predict(name, models[name], row)[0]:,.2f} {TARGET_UNIT}")
-
 # PAGE 4 — Explain any fitted model using the same validation data.
 elif page == "Feature Importance":
     if not models:
