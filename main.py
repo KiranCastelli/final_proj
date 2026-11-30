@@ -776,8 +776,8 @@ Then we compare it with the **real** rating:
     st.caption("Data from May 2021: some restaurants may have closed. Use the TripAdvisor link to check.")
 
 # PAGE 6 — Conclusion (writing only)
+elif page == "Conclusion":
     st.subheader("What we found, and what we recommend")
-
     c1, c2, c3 = st.columns(3)
     c1.metric("Best model", "TabPFN")
     c2.metric("Test MAE", "0.35 stars")
