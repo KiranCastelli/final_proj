@@ -74,7 +74,7 @@ if CSV_FILE and df is None:
 # Keep fitted models when switching pages. Start fresh if the file or column choices change.
 data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, TARGET, tuple(FEATURES))
 if st.session_state.get("data_key") != data_key:
-    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[])
+    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[], validation_run_urls={})
 
 model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "LimiX-2M"]
 models = st.session_state.models
@@ -87,7 +87,7 @@ def encode_inputs(rows, columns=None):
     return encoded if columns is None else encoded.reindex(columns=columns, fill_value=0)
 
 #---------------------------------IGNORE FOR NOW------------------------------
-def train_network(X, y):
+def train_network(X, y, progress=None):
     # Lab 07 regression notebook: https://colab.research.google.com/drive/1MgEzhF3nPEEc2jMXaaHNGbnHCn3Gyfke
     import torch
     from torch import nn
@@ -114,6 +114,8 @@ def train_network(X, y):
             loss = loss_fn(net(xb), yb)
             loss.backward()
             optimizer.step()
+        if progress is not None:
+            progress.progress(10 + int(65 * (epoch + 1) / 100), text=f"Training neural network · epoch {epoch + 1}/100")
     net.eval()
     return net, x_scaler, y_scaler
 
@@ -147,7 +149,7 @@ def fit_limix(X, y):
     return predictor, context.to_numpy(), (targets - mean) / scale, mean, scale
 
 
-def predict(name, model, X):
+def predict(name, model, X, progress=None):
     if name == "LimiX-2M":
         predictor, context, targets, mean, scale = model
         query = X.to_numpy()
@@ -158,6 +160,9 @@ def predict(name, model, X):
             inputs = np.repeat(batch, 2, axis=0) if len(batch) == 1 else batch
             result = predictor.predict(context, targets, inputs, task_type="Regression")
             batches.append(np.asarray(result).ravel()[:len(batch)])
+            if progress is not None:
+                done = min(i + len(batch), len(query))
+                progress.progress(80 + int(19 * done / len(query)), text=f"Validating LimiX-2M · {done:,}/{len(query):,} restaurants")
         return np.concatenate(batches).ravel() * scale + mean
 
     if name == "Deep Neural Network":
@@ -596,10 +601,12 @@ elif page == "Model Predictions":
     choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
     name = st.selectbox("Model", choices)
     if name != "Tuned Random Forest" and st.button("Train selected model"):
+        progress = st.progress(10, text=f"Preparing {name}…")
         try:
             if name == "Deep Neural Network":
-                model = train_network(X_train, y_train)
+                model = train_network(X_train, y_train, progress)
             elif name == "LimiX-2M":
+                progress.progress(25, text="Loading LimiX-2M checkpoint and examples…")
                 model = fit_limix(X_train, y_train)
             else:
                 if name == "Linear Regression":
@@ -611,18 +618,49 @@ elif page == "Model Predictions":
                 elif name == "Random Forest":
                     # Lab 07 regression baseline: average the predictions of 100 trees.
                     model = RandomForestRegressor(n_estimators=100, random_state=42)
+                progress.progress(25, text=f"Fitting {name}…")
                 model.fit(X_train, y_train)
-            scores[name] = evaluate(y_val, predict(name, model, X_val))
+            progress.progress(80, text="Scoring validation predictions…")
+            scores[name] = evaluate(y_val, predict(name, model, X_val, progress))
             models[name] = model
+            st.session_state.setdefault("validation_run_urls", {}).pop(name, None)
+            progress.progress(100, text=f"{name} complete")
         except ImportError as error:
+            progress.empty()
             st.error(f"Install the missing model dependency first: {error}")
         except Exception as error:
+            progress.empty()
             if name != "LimiX-2M":
                 raise
             st.error(f"LimiX-2M could not complete this run: {error}")
 
     if scores:
-        st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
+        comparison = pd.DataFrame(scores).T
+        st.write("Validation scores (same rows for every model)", comparison)
+        metric = st.selectbox("Compare models by", ["MAE", "MSE", "R²"])
+        st.bar_chart(comparison[metric])
+        run_urls = st.session_state.setdefault("validation_run_urls", {})
+        pending = [model_name for model_name in scores if model_name not in run_urls]
+        if st.button("Log validation scores to W&B", disabled=not pending):
+            try:
+                import wandb
+
+                with st.spinner("Logging validation scores to W&B…"):
+                    for model_name in pending:
+                        metrics = scores[model_name]
+                        with wandb.init(
+                            project=WANDB_PROJECT, name=model_name, job_type="validation",
+                            config={"model": model_name, "target": TARGET},
+                        ) as run:
+                            run.log({"val_mae": metrics["MAE"], "val_mse": metrics["MSE"], "val_r2": metrics["R²"]})
+                        run_urls[model_name] = run.url
+            except Exception:
+                logging.exception("W&B validation logging failed")
+                st.error("Could not log to W&B. Check WANDB_API_KEY and your project access.")
+        if run_urls:
+            with st.expander("Open logged runs in W&B"):
+                for model_name, url in run_urls.items():
+                    st.markdown(f"- [{model_name}]({url})")
         if "LimiX-2M" in scores and len(X_train) > LIMIX_TRAIN_ROWS:
             st.caption(f"LimiX-2M used {LIMIX_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
         with st.expander("How to read these scores"):
