@@ -5,7 +5,7 @@ matplotlib
 seaborn
 scikit-learn
 torch
-tabpfn-client
+tabpfn==6.0.6
 shap
 wandb
 pydeck
