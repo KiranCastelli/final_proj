@@ -583,6 +583,13 @@ elif page == "Model Predictions":
 
     if scores:
         st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
+        with st.expander("How to read these scores"):
+            st.markdown(
+                "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
+                "**MSE** gives more weight to larger errors by squaring them. Lower is better.\n\n"
+                "**R²** measures how much squared error the model saves compared with predicting "
+                "the validation set's average rating for every restaurant. Higher is better."
+            )
     if name in models:
         # TODO: Try one realistic case and explain what the predicted value means.
         with st.form("new_prediction"):
