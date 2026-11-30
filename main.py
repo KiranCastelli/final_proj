@@ -31,7 +31,7 @@ from sklearn.tree import DecisionTreeRegressor
 # Team workflow: fill in the data below, train each model on page 3, then use pages 4 and 5.
 # Keep this browser session open while comparing runs. Share results using W&B on page 5.
 # The PyTorch, TabPFN, SHAP and W&B imports sit next to the code that uses them.
-# Install those packages when working on those sections: pip install torch tabpfn shap wandb
+# Install those packages when working on those sections: pip install -r requirements.txt
 CSV_FILE = "paris_restaurants.csv"        # TODO: Put the CSV in the repo and enter its relative path here.
 TARGET = "avg_rating"          # TODO: Exact name of the numeric column we want to predict.
 FEATURES = [
@@ -571,7 +571,13 @@ elif page == "Model Predictions":
                     from tabpfn import TabPFNRegressor
 
                     model = TabPFNRegressor(device="cpu")
-                model.fit(X_train, y_train)
+
+                if name == "TabPFN" and len(X_train) > 1000:
+                    # TabPFN 2.5 defaults to a 1,000-row CPU limit.
+                    tabpfn_train = X_train.sample(n=1000, random_state=42)
+                    model.fit(tabpfn_train, y_train.loc[tabpfn_train.index])
+                else:
+                    model.fit(X_train, y_train)
             scores[name] = evaluate(y_val, predict(name, model, X_val))
             models[name] = model
         except ImportError as error:
@@ -583,6 +589,8 @@ elif page == "Model Predictions":
 
     if scores:
         st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
+        if "TabPFN" in scores and len(X_train) > 1000:
+            st.caption("TabPFN 2.5 used 1,000 training rows on CPU and the same validation rows as the other models.")
         with st.expander("How to read these scores"):
             st.markdown(
                 "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
