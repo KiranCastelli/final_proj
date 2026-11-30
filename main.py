@@ -769,10 +769,47 @@ Then we compare it with the **real** rating:
     st.caption("Data from May 2021: some restaurants may have closed. Use the TripAdvisor link to check.")
 
 # PAGE 6 — Conclusion (writing only)
-elif page == "Conclusion":
-    # TODO: Uncomment these lines and replace the brackets after all five models are compared.
-    # st.write("[Our user should ... because our analysis showed ...]")
-    # st.write("[Model] had a test MAE of [value and unit]. For our user, this means ...")
-    # How large is that error relative to the decision your user needs to make?
-    # Cite a chart or important feature, recommend an action, and give one limitation.
-    pass
+    st.subheader("What we found, and what we recommend")
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Best model", "TabPFN")
+    c2.metric("Test MAE", "0.35 stars")
+    c3.metric("Test R²", "0.31")
+
+    st.markdown("""
+**1. A new restaurant's rating can be estimated before any reviews.**
+Our best model, **TabPFN**, had a **test MAE of 0.35 stars**: on restaurants it had never seen,
+its prediction was off by about a third of a star on average, less than one half-star step on TripAdvisor.
+The test score matched the validation score (0.353), so the model learned real patterns and did not overfit.
+
+**Recommendation for platforms (Beli, Yelp, TripAdvisor, Google Maps):** use the predicted rating to rank
+**new restaurants** until they collect enough reviews, instead of showing them with no rating or a noisy one.
+An error of 0.35 stars is small enough to sort places into "probably great", "probably fine" and
+"probably weak", but too large to replace real reviews. Once reviews arrive, they should take over.
+
+**2. What drives a rating.** Opening hours and location matter most. Restaurants open fewer hours
+(under 40 a week: 4.25 stars on average vs. 3.76 for over 80) and 5 days a week (4.29 vs. 3.85 for 7 days)
+are rated higher, which fits small chef-run bistros vs. all-day cafés and chains.
+
+**3. Simpler can beat deeper.** The pre-trained foundation model (TabPFN) won without tuning.
+Tuning Random Forest helped only slightly, and our neural network did not beat linear regression:
+with about 6,400 training restaurants, deep learning had too little data to shine.
+
+**4. Hidden gems for diners.** Comparing real and predicted ratings flagged **1,326 hidden gems**
+(at least 0.5 stars better than expected) and **1,341 overrated** places. We expected restaurants
+next to landmarks to be overrated "tourist traps", but the data says no: about 13% are overrated at
+every distance from a landmark. Once location is taken into account, being near the Eiffel Tower
+does not make a restaurant disappoint more often.
+""")
+
+    st.markdown("""
+**Limitations**
+- **The data is from May 2021.** Some restaurants have closed or changed since then.
+- **R² is 0.31:** features known before opening explain about a third of rating differences.
+  The rest comes from food and service quality, which only reviews can measure.
+- **Ratings are rounded to half stars**, which adds noise no model can remove.
+- **One city, one platform:** results may not carry over to other cities or apps.
+
+**Next steps:** connect the app to a live source (such as the Google Places API) for current
+restaurants and ratings, add features like menu prices or photos, and test the model in other cities.
+""")
