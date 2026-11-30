@@ -45,6 +45,8 @@ FEATURES = [
 ]        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
 TARGET_UNIT = "stars"     # TODO: What is one unit of the target? Use that unit to explain MAE.
 WANDB_PROJECT = "paris-hidden-gems"   # TODO: Team's W&B project name. Sign in locally with: wandb login
+TABPFN_TRAIN_ROWS = 5000
+
 
 
 
@@ -575,9 +577,9 @@ elif page == "Model Predictions":
                         st.stop()
                     model = TabPFNRegressor.create_default_for_version(ModelVersion.V2_5)
 
-                if name == "TabPFN" and len(X_train) > 1000:
+                if name == "TabPFN" and len(X_train) > TABPFN_TRAIN_ROWS:
                     # Keep the same reproducible training sample used in the project comparison.
-                    tabpfn_train = X_train.sample(n=1000, random_state=42)
+                    tabpfn_train = X_train.sample(n=TABPFN_TRAIN_ROWS, random_state=42)
                     model.fit(tabpfn_train, y_train.loc[tabpfn_train.index])
                 else:
                     model.fit(X_train, y_train)
@@ -592,8 +594,8 @@ elif page == "Model Predictions":
 
     if scores:
         st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
-        if "TabPFN" in scores and len(X_train) > 1000:
-            st.caption("TabPFN 2.5 used 1,000 training rows and the same validation rows as the other models.")
+        if "TabPFN" in scores and len(X_train) > TABPFN_TRAIN_ROWS:
+            st.caption(f"TabPFN 2.5 used {TABPFN_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
         with st.expander("How to read these scores"):
             st.markdown(
                 "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
@@ -627,17 +629,30 @@ elif page == "Feature Importance":
 
     if show_explanation:
         def predict_rows(rows):
-            return predict(name, models[name], encode_inputs(rows, X_train.columns))
+            try:
+                return predict(name, models[name], encode_inputs(rows, X_train.columns))
+            except RuntimeError:
+                if name != "TabPFN":
+                    raise
+                st.error("Prior Labs could not complete the explanation. Check your API usage, then try again.")
+                st.stop()
 
         with st.spinner(f"Explaining {name}…"):
             rng = np.random.default_rng(42)
-            sample = X_val_raw.sample(n=min(64, len(X_val_raw)), random_state=42)
+            sample_size = 16 if name == "TabPFN" else 64
+            sample = X_val_raw.sample(n=min(sample_size, len(X_val_raw)), random_state=42)
             actual = y_val.loc[sample.index]
-            baseline_mae = mean_absolute_error(actual, predict_rows(sample))
-            importance = {}
+            batches = [sample]
             for col in FEATURES:
-                shuffled = sample.assign(**{col: rng.permutation(sample[col].to_numpy())})
-                importance[col] = mean_absolute_error(actual, predict_rows(shuffled)) - baseline_mae
+                batches.append(sample.assign(**{col: rng.permutation(sample[col].to_numpy())}))
+            baseline, *shuffled_predictions = np.split(
+                predict_rows(pd.concat(batches, ignore_index=True)), len(batches)
+            )
+            baseline_mae = mean_absolute_error(actual, baseline)
+            importance = {
+                col: mean_absolute_error(actual, predictions) - baseline_mae
+                for col, predictions in zip(FEATURES, shuffled_predictions)
+            }
             top = pd.Series(importance).nlargest(10)
 
         st.write(f"{name} feature importance")
@@ -662,21 +677,22 @@ elif page == "Feature Importance":
             references = X_train_raw.sample(n=min(8, len(X_train_raw)), random_state=42)
             # Approximate SHAP by averaging prediction changes across random feature orders.
             contributions = pd.Series(0.0, index=FEATURES)
-            baselines = []
+            orders, steps = [], []
             with st.spinner("Calculating the SHAP waterfall…"):
                 for _, reference in references.iterrows():
                     order = rng.permutation(FEATURES)
                     current = reference.copy()
-                    steps = [current.copy()]
+                    orders.append(order)
+                    steps.append(current.copy())
                     for col in order:
                         current[col] = row[col]
                         steps.append(current.copy())
-                    predictions = predict_rows(pd.DataFrame(steps))
+                paths = predict_rows(pd.DataFrame(steps)).reshape(len(references), -1)
+                for order, predictions in zip(orders, paths):
                     contributions.loc[order] += np.diff(predictions)
-                    baselines.append(predictions[0])
 
             contributions /= len(references)
-            baseline = float(np.mean(baselines))
+            baseline = float(paths[:, 0].mean())
             explanation = shap.Explanation(
                 values=contributions.to_numpy(), base_values=baseline,
                 data=row[FEATURES].to_numpy(), feature_names=FEATURES,
