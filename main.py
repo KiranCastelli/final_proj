@@ -9,6 +9,7 @@
 
 
 
+import logging
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -30,8 +31,8 @@ from sklearn.tree import DecisionTreeRegressor
 
 # Team workflow: fill in the data below, train each model on page 3, then use pages 4 and 5.
 # Keep this browser session open while comparing runs. Share results using W&B on page 5.
-# The PyTorch, TabPFN, SHAP and W&B imports sit next to the code that uses them.
-# Install those packages when working on those sections: pip install torch tabpfn shap wandb
+# The PyTorch, LimiX, SHAP and W&B imports sit next to the code that uses them.
+# Install those packages when working on those sections: pip install -r requirements.txt
 CSV_FILE = "paris_restaurants.csv"        # TODO: Put the CSV in the repo and enter its relative path here.
 TARGET = "avg_rating"          # TODO: Exact name of the numeric column we want to predict.
 FEATURES = [
@@ -44,6 +45,8 @@ FEATURES = [
 ]        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
 TARGET_UNIT = "stars"     # TODO: What is one unit of the target? Use that unit to explain MAE.
 WANDB_PROJECT = "paris-hidden-gems"   # TODO: Team's W&B project name. Sign in locally with: wandb login
+LIMIX_TRAIN_ROWS = 512
+
 
 
 
@@ -71,9 +74,9 @@ if CSV_FILE and df is None:
 # Keep fitted models when switching pages. Start fresh if the file or column choices change.
 data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, TARGET, tuple(FEATURES))
 if st.session_state.get("data_key") != data_key:
-    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[])
+    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[], validation_run_urls={})
 
-model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "TabPFN"]
+model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "LimiX-2M"]
 models = st.session_state.models
 scores = st.session_state.scores
 
@@ -84,7 +87,7 @@ def encode_inputs(rows, columns=None):
     return encoded if columns is None else encoded.reindex(columns=columns, fill_value=0)
 
 #---------------------------------IGNORE FOR NOW------------------------------
-def train_network(X, y):
+def train_network(X, y, progress=None):
     # Lab 07 regression notebook: https://colab.research.google.com/drive/1MgEzhF3nPEEc2jMXaaHNGbnHCn3Gyfke
     import torch
     from torch import nn
@@ -111,11 +114,57 @@ def train_network(X, y):
             loss = loss_fn(net(xb), yb)
             loss.backward()
             optimizer.step()
+        if progress is not None:
+            progress.progress(10 + int(65 * (epoch + 1) / 100), text=f"Training neural network · epoch {epoch + 1}/100")
     net.eval()
     return net, x_scaler, y_scaler
 
 
-def predict(name, model, X):
+def fit_limix(X, y):
+    from importlib.resources import files
+    import json
+    import torch
+    from huggingface_hub import hf_hub_download
+    from tempfile import gettempdir
+    from ldm_limix.inference.v1_0.predictor import LimiXPredictor
+
+    # ldm-limix 2.0.0 creates this directory even with disk caching disabled.
+    class CloudLimiXPredictor(LimiXPredictor):
+        class CacheManager(LimiXPredictor.CacheManager):
+            def __init__(self):
+                super().__init__(cache_dir=str(Path(gettempdir()) / "limix-inference"))
+
+    checkpoint = hf_hub_download(
+        "stable-ai/LimiX-1_2M", "LimiX-1_2M.ckpt", revision="94d0cac", token=False,
+    )
+    config_file = files("ldm_limix").joinpath("config", "reg_default_noretrieval.json")
+    config = json.loads(config_file.read_text(encoding="utf-8"))
+    # One ensemble member and a small context keep CPU inference practical.
+    predictor = CloudLimiXPredictor(
+        device=torch.device("cpu"), model_path=checkpoint, inference_config=config[:1],
+    )
+    context = X.sample(n=min(LIMIX_TRAIN_ROWS, len(X)), random_state=42)
+    targets = y.loc[context.index].to_numpy()
+    mean, scale = targets.mean(), targets.std() or 1.0
+    return predictor, context.to_numpy(), (targets - mean) / scale, mean, scale
+
+
+def predict(name, model, X, progress=None):
+    if name == "LimiX-2M":
+        predictor, context, targets, mean, scale = model
+        query = X.to_numpy()
+        batches = []
+        for i in range(0, len(query), 128):
+            batch = query[i:i + 128]
+            # The v1 regression decoder squeezes away the query axis for one row.
+            inputs = np.repeat(batch, 2, axis=0) if len(batch) == 1 else batch
+            result = predictor.predict(context, targets, inputs, task_type="Regression")
+            batches.append(np.asarray(result).ravel()[:len(batch)])
+            if progress is not None:
+                done = min(i + len(batch), len(query))
+                progress.progress(80 + int(19 * done / len(query)), text=f"Validating LimiX-2M · {done:,}/{len(query):,} restaurants")
+        return np.concatenate(batches).ravel() * scale + mean
+
     if name == "Deep Neural Network":
         import torch
 
@@ -548,12 +597,17 @@ elif page == "Data Visualization":
 
 # PAGE 3 — Predict the same numeric target with all five models.
 elif page == "Model Predictions":
+    st.caption("Built with StableAI LimiX · [Model license](https://huggingface.co/stable-ai/LimiX-1_2M/blob/94d0cac/LICENSE)")
     choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
     name = st.selectbox("Model", choices)
     if name != "Tuned Random Forest" and st.button("Train selected model"):
+        progress = st.progress(10, text=f"Preparing {name}…")
         try:
             if name == "Deep Neural Network":
-                model = train_network(X_train, y_train)
+                model = train_network(X_train, y_train, progress)
+            elif name == "LimiX-2M":
+                progress.progress(25, text="Loading LimiX-2M checkpoint and examples…")
+                model = fit_limix(X_train, y_train)
             else:
                 if name == "Linear Regression":
                     model = LinearRegression()  # Lab 04: fit a linear baseline.
@@ -564,25 +618,51 @@ elif page == "Model Predictions":
                 elif name == "Random Forest":
                     # Lab 07 regression baseline: average the predictions of 100 trees.
                     model = RandomForestRegressor(n_estimators=100, random_state=42)
-                else:
-                    # Lesson 14: https://colab.research.google.com/drive/1ShJZCAd3XwiSXcLJKfq9xSCOv8KrfZCO
-                    # On first use, follow the package prompt for access to the model weights.
-                    # Configure your own credentials locally.
-                    from tabpfn import TabPFNRegressor
-
-                    model = TabPFNRegressor(device="cpu")
+                progress.progress(25, text=f"Fitting {name}…")
                 model.fit(X_train, y_train)
-            scores[name] = evaluate(y_val, predict(name, model, X_val))
+            progress.progress(80, text="Scoring validation predictions…")
+            scores[name] = evaluate(y_val, predict(name, model, X_val, progress))
             models[name] = model
+            st.session_state.setdefault("validation_run_urls", {}).pop(name, None)
+            progress.progress(100, text=f"{name} complete")
         except ImportError as error:
+            progress.empty()
             st.error(f"Install the missing model dependency first: {error}")
         except Exception as error:
-            if name != "TabPFN":
+            progress.empty()
+            if name != "LimiX-2M":
                 raise
-            st.error(f"TabPFN could not complete this run: {error}")
+            st.error(f"LimiX-2M could not complete this run: {error}")
 
     if scores:
-        st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
+        comparison = pd.DataFrame(scores).T
+        st.write("Validation scores (same rows for every model)", comparison)
+        metric = st.selectbox("Compare models by", ["MAE", "MSE", "R²"])
+        st.bar_chart(comparison[metric])
+        run_urls = st.session_state.setdefault("validation_run_urls", {})
+        pending = [model_name for model_name in scores if model_name not in run_urls]
+        if st.button("Log validation scores to W&B", disabled=not pending):
+            try:
+                import wandb
+
+                with st.spinner("Logging validation scores to W&B…"):
+                    for model_name in pending:
+                        metrics = scores[model_name]
+                        with wandb.init(
+                            project=WANDB_PROJECT, name=model_name, job_type="validation",
+                            config={"model": model_name, "target": TARGET},
+                        ) as run:
+                            run.log({"val_mae": metrics["MAE"], "val_mse": metrics["MSE"], "val_r2": metrics["R²"]})
+                        run_urls[model_name] = run.url
+            except Exception:
+                logging.exception("W&B validation logging failed")
+                st.error("Could not log to W&B. Check WANDB_API_KEY and your project access.")
+        if run_urls:
+            with st.expander("Open logged runs in W&B"):
+                for model_name, url in run_urls.items():
+                    st.markdown(f"- [{model_name}]({url})")
+        if "LimiX-2M" in scores and len(X_train) > LIMIX_TRAIN_ROWS:
+            st.caption(f"LimiX-2M used {LIMIX_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
         with st.expander("How to read these scores"):
             st.markdown(
                 "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
@@ -603,31 +683,110 @@ elif page == "Model Predictions":
                 row = encode_inputs(pd.DataFrame([values]), X_train.columns)
                 st.metric(f"Predicted {TARGET}", f"{predict(name, models[name], row)[0]:,.2f} {TARGET_UNIT}")
 
-# PAGE 4 — Explain the team's fitted forest, using the same features as its predictions.
+# PAGE 4 — Explain any fitted model using the same validation data.
 elif page == "Feature Importance":
-    if "Random Forest" not in models:
-        st.info("Train Random Forest on the Model Predictions page first.")
+    if not models:
+        st.info("Train a model on the Model Predictions page first.")
         st.stop()
-    forest = models["Random Forest"]
-    importance = pd.Series(forest.feature_importances_, index=X_train.columns)
-    st.write("Random forest feature importance")
-    st.bar_chart(importance.nlargest(10))
-    # TODO: Name the strongest inputs. This ranking gives strength, not direction.
-    # st.write("[Feature] ranked first. One reason it may help predict [target] is [...].")
-    # The final's SHAP example uses a waterfall for one row. Bars move its prediction
-    # up or down from the baseline. Explain one of those changes in the target's units.
-    row_number = st.selectbox("Validation row to explain", range(len(X_val)))
-    if st.button("Show SHAP waterfall"):
+
+    with st.form("feature_explanation"):
+        name = st.selectbox("Model to explain", list(models))
+        row_number = st.selectbox("Validation row to explain", range(len(X_val_raw)))
+        show_explanation = st.form_submit_button("Explain model and prediction")
+
+    if show_explanation:
+        def predict_rows(rows):
+            try:
+                return predict(name, models[name], encode_inputs(rows, X_train.columns))
+            except RuntimeError:
+                if name != "LimiX-2M":
+                    raise
+                logging.exception("LimiX-2M explanation failed")
+                st.error("LimiX-2M could not complete the explanation. Check the app logs for details.")
+                st.stop()
+
+        with st.spinner(f"Explaining {name}…"):
+            rng = np.random.default_rng(42)
+            sample_size = 16 if name == "LimiX-2M" else 64
+            sample = X_val_raw.sample(n=min(sample_size, len(X_val_raw)), random_state=42)
+            actual = y_val.loc[sample.index]
+            batches = [sample]
+            for col in FEATURES:
+                batches.append(sample.assign(**{col: rng.permutation(sample[col].to_numpy())}))
+            baseline, *shuffled_predictions = np.split(
+                predict_rows(pd.concat(batches, ignore_index=True)), len(batches)
+            )
+            baseline_mae = mean_absolute_error(actual, baseline)
+            importance = {
+                col: mean_absolute_error(actual, predictions) - baseline_mae
+                for col, predictions in zip(FEATURES, shuffled_predictions)
+            }
+            top = pd.Series(importance).nlargest(10)
+
+        st.write(f"{name} feature importance")
+        st.bar_chart(top.rename("Increase in MAE (stars)"), sort=False)
+        with st.expander("How to read feature importance"):
+            st.write(
+                f"Each bar shows how much {name}'s average error changed when one feature "
+                f"was shuffled across {len(sample)} validation restaurants. "
+                f"A larger positive bar means shuffling that feature hurt predictions more."
+            )
+            if top.iloc[0] > 0:
+                st.write(f"Shuffling **{top.index[0]}** increased MAE the most, by **{top.iloc[0]:.3f} stars**.")
+            else:
+                st.write("No feature increased MAE in this sample.")
+
         try:
             import shap
+        except ImportError:
+            st.info("Install shap to show the waterfall.")
+        else:
+            row = X_val_raw.iloc[row_number]
+            references = X_train_raw.sample(n=min(8, len(X_train_raw)), random_state=42)
+            # Approximate SHAP by averaging prediction changes across random feature orders.
+            contributions = pd.Series(0.0, index=FEATURES)
+            orders, steps = [], []
+            with st.spinner("Calculating the SHAP waterfall…"):
+                for _, reference in references.iterrows():
+                    order = rng.permutation(FEATURES)
+                    current = reference.copy()
+                    orders.append(order)
+                    steps.append(current.copy())
+                    for col in order:
+                        current[col] = row[col]
+                        steps.append(current.copy())
+                paths = predict_rows(pd.DataFrame(steps)).reshape(len(references), -1)
+                for order, predictions in zip(orders, paths):
+                    contributions.loc[order] += np.diff(predictions)
 
-            explanation = shap.TreeExplainer(forest)(X_val.iloc[[row_number]])
-            shap.plots.waterfall(explanation[0], show=False)
+            contributions /= len(references)
+            baseline = float(paths[:, 0].mean())
+            explanation = shap.Explanation(
+                values=contributions.to_numpy(), base_values=baseline,
+                data=row[FEATURES].to_numpy(), feature_names=FEATURES,
+            )
+            shap.plots.waterfall(explanation, show=False)
             fig = plt.gcf()
             st.pyplot(fig)
             plt.close(fig)
-        except ImportError:
-            st.error("Install shap to show the waterfall.")
+            with st.expander("How to read this prediction"):
+                predicted = baseline + contributions.sum()
+                st.write(
+                    f"For validation row {row_number}, {name} predicted **{predicted:.2f} stars**. "
+                    f"The waterfall starts at **{baseline:.2f} stars**, the average prediction "
+                    f"for {len(references)} reference restaurants from the training set."
+                )
+                strongest = contributions.abs().idxmax()
+                effect = contributions[strongest]
+                if effect:
+                    direction = "up" if effect > 0 else "down"
+                    st.write(
+                        f"**{strongest} = {row[strongest]}** had the largest contribution "
+                        f"for this restaurant, moving the prediction {direction} by "
+                        f"**{abs(effect):.3f} stars** in this approximate SHAP explanation."
+                    )
+                else:
+                    st.write("The estimated contributions were all zero for this restaurant.")
 
 # PAGE 5 — Tune settings, track experiments in W&B, and select the best model.
 elif page == "Hyperparameter Tuning":
@@ -778,14 +937,15 @@ Then we compare it with the **real** rating:
 # PAGE 6 — Conclusion (writing only)
 elif page == "Conclusion":
     st.subheader("What we found, and what we recommend")
+    st.caption("Model scores below are from our original TabPFN comparison. Use Hyperparameter Tuning to evaluate the current lineup with LimiX-2M.")
     c1, c2, c3 = st.columns(3)
-    c1.metric("Best model", "TabPFN")
+    c1.metric("Previous best model", "TabPFN")
     c2.metric("Test MAE", "0.35 stars")
     c3.metric("Test R²", "0.31")
 
     st.markdown("""
 **1. A new restaurant's rating can be estimated before any reviews.**
-Our best model, **TabPFN**, had a **test MAE of 0.35 stars**: on restaurants it had never seen,
+In our original comparison, **TabPFN** had a **test MAE of 0.35 stars**: on restaurants it had never seen,
 its prediction was off by about a third of a star on average, less than one half-star step on TripAdvisor.
 The test score matched the validation score (0.353), so the model learned real patterns and did not overfit.
 
