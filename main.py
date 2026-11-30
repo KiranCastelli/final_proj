@@ -9,6 +9,7 @@
 
 
 
+import os
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -566,14 +567,16 @@ elif page == "Model Predictions":
                     model = RandomForestRegressor(n_estimators=100, random_state=42)
                 else:
                     # Lesson 14: https://colab.research.google.com/drive/1ShJZCAd3XwiSXcLJKfq9xSCOv8KrfZCO
-                    # On first use, follow the package prompt for access to the model weights.
-                    # Configure your own credentials locally.
-                    from tabpfn import TabPFNRegressor
+                    from tabpfn_client import TabPFNRegressor
+                    from tabpfn_client.constants import ModelVersion
 
-                    model = TabPFNRegressor(device="cpu")
+                    if not os.getenv("TABPFN_TOKEN"):
+                        st.error("Add TABPFN_TOKEN to Streamlit Secrets or your local environment.")
+                        st.stop()
+                    model = TabPFNRegressor.create_default_for_version(ModelVersion.V2_5)
 
                 if name == "TabPFN" and len(X_train) > 1000:
-                    # TabPFN 2.5 defaults to a 1,000-row CPU limit.
+                    # Keep the same reproducible training sample used in the project comparison.
                     tabpfn_train = X_train.sample(n=1000, random_state=42)
                     model.fit(tabpfn_train, y_train.loc[tabpfn_train.index])
                 else:
@@ -590,7 +593,7 @@ elif page == "Model Predictions":
     if scores:
         st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
         if "TabPFN" in scores and len(X_train) > 1000:
-            st.caption("TabPFN 2.5 used 1,000 training rows on CPU and the same validation rows as the other models.")
+            st.caption("TabPFN 2.5 used 1,000 training rows and the same validation rows as the other models.")
         with st.expander("How to read these scores"):
             st.markdown(
                 "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
