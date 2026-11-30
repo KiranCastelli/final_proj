@@ -603,31 +603,95 @@ elif page == "Model Predictions":
                 row = encode_inputs(pd.DataFrame([values]), X_train.columns)
                 st.metric(f"Predicted {TARGET}", f"{predict(name, models[name], row)[0]:,.2f} {TARGET_UNIT}")
 
-# PAGE 4 — Explain the team's fitted forest, using the same features as its predictions.
+# PAGE 4 — Explain any fitted model using the same validation data.
 elif page == "Feature Importance":
-    if "Random Forest" not in models:
-        st.info("Train Random Forest on the Model Predictions page first.")
+    if not models:
+        st.info("Train a model on the Model Predictions page first.")
         st.stop()
-    forest = models["Random Forest"]
-    importance = pd.Series(forest.feature_importances_, index=X_train.columns)
-    st.write("Random forest feature importance")
-    st.bar_chart(importance.nlargest(10))
-    # TODO: Name the strongest inputs. This ranking gives strength, not direction.
-    # st.write("[Feature] ranked first. One reason it may help predict [target] is [...].")
-    # The final's SHAP example uses a waterfall for one row. Bars move its prediction
-    # up or down from the baseline. Explain one of those changes in the target's units.
-    row_number = st.selectbox("Validation row to explain", range(len(X_val)))
-    if st.button("Show SHAP waterfall"):
+
+    with st.form("feature_explanation"):
+        name = st.selectbox("Model to explain", list(models))
+        row_number = st.selectbox("Validation row to explain", range(len(X_val_raw)))
+        show_explanation = st.form_submit_button("Explain model and prediction")
+
+    if show_explanation:
+        def predict_rows(rows):
+            return predict(name, models[name], encode_inputs(rows, X_train.columns))
+
+        with st.spinner(f"Explaining {name}…"):
+            rng = np.random.default_rng(42)
+            sample = X_val_raw.sample(n=min(64, len(X_val_raw)), random_state=42)
+            actual = y_val.loc[sample.index]
+            baseline_mae = mean_absolute_error(actual, predict_rows(sample))
+            importance = {}
+            for col in FEATURES:
+                shuffled = sample.assign(**{col: rng.permutation(sample[col].to_numpy())})
+                importance[col] = mean_absolute_error(actual, predict_rows(shuffled)) - baseline_mae
+            top = pd.Series(importance).nlargest(10)
+
+        st.write(f"{name} feature importance")
+        st.bar_chart(top.rename("Increase in MAE (stars)"), sort=False)
+        with st.expander("How to read feature importance"):
+            st.write(
+                f"Each bar shows how much {name}'s average error changed when one feature "
+                f"was shuffled across {len(sample)} validation restaurants. "
+                f"A larger positive bar means shuffling that feature hurt predictions more."
+            )
+            if top.iloc[0] > 0:
+                st.write(f"Shuffling **{top.index[0]}** increased MAE the most, by **{top.iloc[0]:.3f} stars**.")
+            else:
+                st.write("No feature increased MAE in this sample.")
+
         try:
             import shap
+        except ImportError:
+            st.info("Install shap to show the waterfall.")
+        else:
+            row = X_val_raw.iloc[row_number]
+            references = X_train_raw.sample(n=min(8, len(X_train_raw)), random_state=42)
+            # Approximate SHAP by averaging prediction changes across random feature orders.
+            contributions = pd.Series(0.0, index=FEATURES)
+            baselines = []
+            with st.spinner("Calculating the SHAP waterfall…"):
+                for _, reference in references.iterrows():
+                    order = rng.permutation(FEATURES)
+                    current = reference.copy()
+                    steps = [current.copy()]
+                    for col in order:
+                        current[col] = row[col]
+                        steps.append(current.copy())
+                    predictions = predict_rows(pd.DataFrame(steps))
+                    contributions.loc[order] += np.diff(predictions)
+                    baselines.append(predictions[0])
 
-            explanation = shap.TreeExplainer(forest)(X_val.iloc[[row_number]])
-            shap.plots.waterfall(explanation[0], show=False)
+            contributions /= len(references)
+            baseline = float(np.mean(baselines))
+            explanation = shap.Explanation(
+                values=contributions.to_numpy(), base_values=baseline,
+                data=row[FEATURES].to_numpy(), feature_names=FEATURES,
+            )
+            shap.plots.waterfall(explanation, show=False)
             fig = plt.gcf()
             st.pyplot(fig)
             plt.close(fig)
-        except ImportError:
-            st.error("Install shap to show the waterfall.")
+            with st.expander("How to read this prediction"):
+                predicted = baseline + contributions.sum()
+                st.write(
+                    f"For validation row {row_number}, {name} predicted **{predicted:.2f} stars**. "
+                    f"The waterfall starts at **{baseline:.2f} stars**, the average prediction "
+                    f"for {len(references)} reference restaurants from the training set."
+                )
+                strongest = contributions.abs().idxmax()
+                effect = contributions[strongest]
+                if effect:
+                    direction = "up" if effect > 0 else "down"
+                    st.write(
+                        f"**{strongest} = {row[strongest]}** had the largest contribution "
+                        f"for this restaurant, moving the prediction {direction} by "
+                        f"**{abs(effect):.3f} stars** in this approximate SHAP explanation."
+                    )
+                else:
+                    st.write("The estimated contributions were all zero for this restaurant.")
 
 # PAGE 5 — Tune settings, track experiments in W&B, and select the best model.
 elif page == "Hyperparameter Tuning":
