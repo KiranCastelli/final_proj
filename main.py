@@ -9,7 +9,7 @@
 
 
 
-import os
+import logging
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -31,7 +31,7 @@ from sklearn.tree import DecisionTreeRegressor
 
 # Team workflow: fill in the data below, train each model on page 3, then use pages 4 and 5.
 # Keep this browser session open while comparing runs. Share results using W&B on page 5.
-# The PyTorch, TabPFN, SHAP and W&B imports sit next to the code that uses them.
+# The PyTorch, LimiX, SHAP and W&B imports sit next to the code that uses them.
 # Install those packages when working on those sections: pip install -r requirements.txt
 CSV_FILE = "paris_restaurants.csv"        # TODO: Put the CSV in the repo and enter its relative path here.
 TARGET = "avg_rating"          # TODO: Exact name of the numeric column we want to predict.
@@ -45,7 +45,7 @@ FEATURES = [
 ]        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
 TARGET_UNIT = "stars"     # TODO: What is one unit of the target? Use that unit to explain MAE.
 WANDB_PROJECT = "paris-hidden-gems"   # TODO: Team's W&B project name. Sign in locally with: wandb login
-TABPFN_TRAIN_ROWS = 5000
+LIMIX_TRAIN_ROWS = 512
 
 
 
@@ -76,7 +76,7 @@ data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, T
 if st.session_state.get("data_key") != data_key:
     st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[])
 
-model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "TabPFN"]
+model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "LimiX-2M"]
 models = st.session_state.models
 scores = st.session_state.scores
 
@@ -118,7 +118,41 @@ def train_network(X, y):
     return net, x_scaler, y_scaler
 
 
+def fit_limix(X, y):
+    from importlib.resources import files
+    import json
+    import torch
+    from huggingface_hub import hf_hub_download
+    from ldm_limix import LimiXPredictor
+
+    checkpoint = hf_hub_download(
+        "stable-ai/LimiX-1_2M", "LimiX-1_2M.ckpt", revision="94d0cac", token=False,
+    )
+    config_file = files("ldm_limix").joinpath("config", "reg_default_noretrieval.json")
+    config = json.loads(config_file.read_text(encoding="utf-8"))
+    # One ensemble member and a small context keep CPU inference practical.
+    predictor = LimiXPredictor(
+        device=torch.device("cpu"), model_path=checkpoint, inference_config=config[:1],
+    )
+    context = X.sample(n=min(LIMIX_TRAIN_ROWS, len(X)), random_state=42)
+    targets = y.loc[context.index].to_numpy()
+    mean, scale = targets.mean(), targets.std() or 1.0
+    return predictor, context.to_numpy(), (targets - mean) / scale, mean, scale
+
+
 def predict(name, model, X):
+    if name == "LimiX-2M":
+        predictor, context, targets, mean, scale = model
+        query = X.to_numpy()
+        batches = []
+        for i in range(0, len(query), 128):
+            batch = query[i:i + 128]
+            # The v1 regression decoder squeezes away the query axis for one row.
+            inputs = np.repeat(batch, 2, axis=0) if len(batch) == 1 else batch
+            result = predictor.predict(context, targets, inputs, task_type="Regression")
+            batches.append(np.asarray(result).ravel()[:len(batch)])
+        return np.concatenate(batches).ravel() * scale + mean
+
     if name == "Deep Neural Network":
         import torch
 
@@ -551,12 +585,15 @@ elif page == "Data Visualization":
 
 # PAGE 3 — Predict the same numeric target with all five models.
 elif page == "Model Predictions":
+    st.caption("Built with StableAI LimiX · [Model license](https://huggingface.co/stable-ai/LimiX-1_2M/blob/94d0cac/LICENSE)")
     choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
     name = st.selectbox("Model", choices)
     if name != "Tuned Random Forest" and st.button("Train selected model"):
         try:
             if name == "Deep Neural Network":
                 model = train_network(X_train, y_train)
+            elif name == "LimiX-2M":
+                model = fit_limix(X_train, y_train)
             else:
                 if name == "Linear Regression":
                     model = LinearRegression()  # Lab 04: fit a linear baseline.
@@ -567,35 +604,20 @@ elif page == "Model Predictions":
                 elif name == "Random Forest":
                     # Lab 07 regression baseline: average the predictions of 100 trees.
                     model = RandomForestRegressor(n_estimators=100, random_state=42)
-                else:
-                    # Lesson 14: https://colab.research.google.com/drive/1ShJZCAd3XwiSXcLJKfq9xSCOv8KrfZCO
-                    from tabpfn_client import TabPFNRegressor
-                    from tabpfn_client.constants import ModelVersion
-
-                    if not os.getenv("TABPFN_TOKEN"):
-                        st.error("Add TABPFN_TOKEN to Streamlit Secrets or your local environment.")
-                        st.stop()
-                    model = TabPFNRegressor.create_default_for_version(ModelVersion.V2_5)
-
-                if name == "TabPFN" and len(X_train) > TABPFN_TRAIN_ROWS:
-                    # Keep the same reproducible training sample used in the project comparison.
-                    tabpfn_train = X_train.sample(n=TABPFN_TRAIN_ROWS, random_state=42)
-                    model.fit(tabpfn_train, y_train.loc[tabpfn_train.index])
-                else:
-                    model.fit(X_train, y_train)
+                model.fit(X_train, y_train)
             scores[name] = evaluate(y_val, predict(name, model, X_val))
             models[name] = model
         except ImportError as error:
             st.error(f"Install the missing model dependency first: {error}")
         except Exception as error:
-            if name != "TabPFN":
+            if name != "LimiX-2M":
                 raise
-            st.error(f"TabPFN could not complete this run: {error}")
+            st.error(f"LimiX-2M could not complete this run: {error}")
 
     if scores:
         st.write("Validation scores (same rows for every model)", pd.DataFrame(scores).T)
-        if "TabPFN" in scores and len(X_train) > TABPFN_TRAIN_ROWS:
-            st.caption(f"TabPFN 2.5 used {TABPFN_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
+        if "LimiX-2M" in scores and len(X_train) > LIMIX_TRAIN_ROWS:
+            st.caption(f"LimiX-2M used {LIMIX_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
         with st.expander("How to read these scores"):
             st.markdown(
                 "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
@@ -632,14 +654,15 @@ elif page == "Feature Importance":
             try:
                 return predict(name, models[name], encode_inputs(rows, X_train.columns))
             except RuntimeError:
-                if name != "TabPFN":
+                if name != "LimiX-2M":
                     raise
-                st.error("Prior Labs could not complete the explanation. Check your API usage, then try again.")
+                logging.exception("LimiX-2M explanation failed")
+                st.error("LimiX-2M could not complete the explanation. Check the app logs for details.")
                 st.stop()
 
         with st.spinner(f"Explaining {name}…"):
             rng = np.random.default_rng(42)
-            sample_size = 16 if name == "TabPFN" else 64
+            sample_size = 16 if name == "LimiX-2M" else 64
             sample = X_val_raw.sample(n=min(sample_size, len(X_val_raw)), random_state=42)
             actual = y_val.loc[sample.index]
             batches = [sample]
@@ -869,14 +892,15 @@ Then we compare it with the **real** rating:
 # PAGE 6 — Conclusion (writing only)
 elif page == "Conclusion":
     st.subheader("What we found, and what we recommend")
+    st.caption("Model scores below are from our original TabPFN comparison. Use Hyperparameter Tuning to evaluate the current lineup with LimiX-2M.")
     c1, c2, c3 = st.columns(3)
-    c1.metric("Best model", "TabPFN")
+    c1.metric("Previous best model", "TabPFN")
     c2.metric("Test MAE", "0.35 stars")
     c3.metric("Test R²", "0.31")
 
     st.markdown("""
 **1. A new restaurant's rating can be estimated before any reviews.**
-Our best model, **TabPFN**, had a **test MAE of 0.35 stars**: on restaurants it had never seen,
+In our original comparison, **TabPFN** had a **test MAE of 0.35 stars**: on restaurants it had never seen,
 its prediction was off by about a third of a star on average, less than one half-star step on TripAdvisor.
 The test score matched the validation score (0.353), so the model learned real patterns and did not overfit.
 

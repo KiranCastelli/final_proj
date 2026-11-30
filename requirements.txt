@@ -4,8 +4,12 @@ numpy
 matplotlib
 seaborn
 scikit-learn
-torch
-tabpfn-client
+torch @ https://download.pytorch.org/whl/cpu/torch-2.9.1%2Bcpu-cp312-cp312-manylinux_2_28_x86_64.whl ; sys_platform == "linux" and platform_machine == "x86_64" and python_version == "3.12"
+torch>=2.9.1 ; sys_platform != "linux" or platform_machine != "x86_64" or python_version != "3.12"
+triton==3.5.1 ; sys_platform == "linux" and platform_machine == "x86_64"
+triton-windows>=3.5,<3.6 ; sys_platform == "win32"
+ldm-limix==2.0.0
+huggingface-hub
 shap
 wandb
 pydeck
