@@ -52,7 +52,7 @@ st.set_page_config(page_title="Data Science Final", layout="wide")
 st.sidebar.title("Data Science Final")
 page = st.sidebar.selectbox("Page", [
     "Business Case and Data", "Data Visualization", "Model Predictions",
-    "Feature Importance", "Hyperparameter Tuning", "Conclusion",
+    "Feature Importance", "Hyperparameter Tuning", "Hidden Gems", "Conclusion",
 ])
 st.title(page)
 
@@ -682,6 +682,91 @@ elif page == "Hyperparameter Tuning":
         if st.button("Evaluate the selected model on the final test set"):
             X_test = encode_inputs(X_test_raw, X_train.columns)
             st.write("Final test scores", evaluate(y_test, predict(winner, models[winner], X_test)))
+
+# PAGE 7 — Hidden Gems: compare each restaurant's real rating with what the model expects.
+elif page == "Hidden Gems":
+    from sklearn.model_selection import cross_val_predict
+
+    st.subheader("Which restaurants beat expectations, and which disappoint?")
+    st.markdown("""
+For every restaurant, our model predicts the rating it **should** have from its features alone.
+Then we compare it with the **real** rating:
+- **Hidden gem 💎:** real rating at least 0.5 stars **above** the prediction.
+- **Overrated ⚠️:** real rating at least 0.5 stars **below** the prediction.
+""")
+
+    # Each restaurant is predicted by a forest that never saw it (5-fold, out-of-fold).
+    # If the forest had trained on that restaurant, it would just remember its rating.
+    @st.cache_data
+    def out_of_fold_predictions(features, target):
+        forest = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
+        folds = KFold(n_splits=5, shuffle=True, random_state=42)
+        return cross_val_predict(forest, encode_inputs(features), target, cv=folds)
+
+    with st.spinner("Predicting every restaurant (about a minute the first time)..."):
+        predicted = out_of_fold_predictions(data[FEATURES], data[TARGET])
+
+    gems = df.loc[data.index].copy()
+    gems["predicted"] = predicted.round(2)
+    gems["gap"] = (gems[TARGET] - gems["predicted"]).round(2)
+    gems["label"] = np.select(
+        [gems["gap"] >= 0.5, gems["gap"] <= -0.5], ["Hidden gem", "Overrated"], "As expected"
+    )
+
+    c1, c2, c3 = st.columns(3)
+    c1.metric("Hidden gems", f"{(gems['label'] == 'Hidden gem').sum():,}")
+    c2.metric("Overrated", f"{(gems['label'] == 'Overrated').sum():,}")
+    c3.metric("As expected", f"{(gems['label'] == 'As expected').sum():,}")
+
+    # Filters
+    f1, f2, f3 = st.columns(3)
+    area = f1.selectbox("Arrondissement", ["All"] + sorted(gems["arrondissement"].unique()))
+    food = f2.selectbox("Cuisine", ["All"] + sorted(gems["cuisine"].unique()))
+    price = f3.selectbox("Price", ["All"] + sorted(gems["price_level"].unique()))
+    shown = gems
+    if area != "All":
+        shown = shown[shown["arrondissement"] == area]
+    if food != "All":
+        shown = shown[shown["cuisine"] == food]
+    if price != "All":
+        shown = shown[shown["price_level"] == price]
+
+    # Hover over a dot to see the restaurant (pydeck comes with Streamlit).
+    import pydeck as pdk
+
+    colors = {"Hidden gem": [26, 152, 80], "Overrated": [215, 48, 39]}
+    on_map = shown[shown["label"] != "As expected"][
+        ["restaurant_name", "cuisine", "arrondissement", "latitude", "longitude",
+         TARGET, "predicted", "gap", "label"]
+    ].copy()
+    on_map["color"] = on_map["label"].map(colors)
+    st.write("🟢 Hidden gems   🔴 Overrated   (hover over a dot to see the restaurant)")
+    dots = pdk.Layer(
+        "ScatterplotLayer", on_map, get_position=["longitude", "latitude"],
+        get_fill_color="color", get_radius=40, radius_min_pixels=3, pickable=True,
+    )
+    tooltip = {"html": "<b>{restaurant_name}</b><br/>{cuisine} · {arrondissement}<br/>"
+                       "Real: {avg_rating} ★ · Predicted: {predicted} ★ · Gap: {gap}"}
+    view = pdk.ViewState(latitude=48.86, longitude=2.345, zoom=11.5)
+    st.pydeck_chart(pdk.Deck(layers=[dots], initial_view_state=view, tooltip=tooltip))
+
+    columns = ["restaurant_name", "cuisine", "arrondissement", "price_level",
+               TARGET, "predicted", "gap", "total_reviews_count", "tripadvisor_url"]
+    links = {"tripadvisor_url": st.column_config.LinkColumn("TripAdvisor", display_text="Open")}
+    left, right = st.columns(2)
+    left.write("**Top 10 hidden gems 💎**")
+    left.dataframe(shown.nlargest(10, "gap")[columns], column_config=links, hide_index=True)
+    right.write("**Top 10 overrated ⚠️**")
+    right.dataframe(shown.nsmallest(10, "gap")[columns], column_config=links, hide_index=True)
+
+    # Tourist-trap check: are places next to landmarks more often overrated?
+    st.write("**Tourist-trap check:** share of overrated restaurants by distance to the nearest landmark")
+    distance = pd.cut(gems["km_to_landmark"], [0, 0.5, 1, 2, 100],
+                      labels=["< 0.5 km", "0.5–1 km", "1–2 km", "> 2 km"], include_lowest=True)
+    overrated_share = (gems["label"] == "Overrated").groupby(distance, observed=True).mean() * 100
+    st.bar_chart(overrated_share.rename("% overrated"))
+
+    st.caption("Data from May 2021: some restaurants may have closed. Use the TripAdvisor link to check.")
 
 # PAGE 6 — Conclusion (writing only)
 elif page == "Conclusion":
