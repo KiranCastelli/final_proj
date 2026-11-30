@@ -74,7 +74,7 @@ if CSV_FILE and df is None:
 # Keep fitted models when switching pages. Start fresh if the file or column choices change.
 data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, TARGET, tuple(FEATURES))
 if st.session_state.get("data_key") != data_key:
-    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[], validation_run_urls={})
+    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[], validation_run_urls={}, validation_predictions={})
 
 model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "LimiX-2M"]
 models = st.session_state.models
@@ -622,7 +622,9 @@ elif page == "Model Predictions":
                 progress.progress(25, text=f"Fitting {name}…")
                 model.fit(X_train, y_train)
             progress.progress(80, text="Scoring validation predictions…")
-            scores[name] = evaluate(y_val, predict(name, model, X_val, progress))
+            predictions = predict(name, model, X_val, progress)
+            scores[name] = evaluate(y_val, predictions)
+            st.session_state.setdefault("validation_predictions", {})[name] = predictions
             models[name] = model
             st.session_state.setdefault("validation_run_urls", {}).pop(name, None)
             progress.progress(100, text=f"{name} complete")
@@ -692,6 +694,35 @@ elif page == "Model Predictions":
         st.dataframe(comparison)
         metric = st.selectbox("Compare models by", ["MAE", "MSE", "R²"])
         st.bar_chart(comparison[metric], color="#2AA198")
+
+        validation_predictions = st.session_state.get("validation_predictions", {})
+        if validation_predictions:
+            import altair as alt
+
+            st.subheader("Actual vs. predicted ratings")
+            model_name = st.selectbox("Model to plot", list(validation_predictions))
+            results = pd.DataFrame({
+                "Actual": y_val.to_numpy(),
+                "Predicted": validation_predictions[model_name],
+            })
+            results["Error"] = results["Predicted"] - results["Actual"]
+            results["Direction"] = np.where(results["Error"] >= 0, "At or above actual", "Below actual")
+            low = min(1, results["Predicted"].min())
+            high = max(5, results["Predicted"].max())
+            scale = alt.Scale(domain=[low, high])
+            diagonal = alt.Chart(pd.DataFrame({"Actual": [low, high], "Predicted": [low, high]})).mark_line(
+                color="#94a3b8", strokeDash=[5, 5]
+            ).encode(x="Actual:Q", y="Predicted:Q")
+            dots = alt.Chart(results).mark_circle(size=35, opacity=0.36).encode(
+                x=alt.X("Actual:Q", title="Actual rating (stars)", scale=scale),
+                y=alt.Y("Predicted:Q", title="Predicted rating (stars)", scale=scale),
+                color=alt.Color("Direction:N", scale=alt.Scale(
+                    domain=["At or above actual", "Below actual"], range=["#2AA198", "#E27A54"]
+                ), legend=alt.Legend(title=None, orient="top")),
+                tooltip=["Actual:Q", alt.Tooltip("Predicted:Q", format=".2f"), alt.Tooltip("Error:Q", format="+.2f")],
+            )
+            st.altair_chart((diagonal + dots).properties(height=340))
+            st.caption("Each dot is a validation restaurant. The dashed line marks a perfect prediction.")
         run_urls = st.session_state.setdefault("validation_run_urls", {})
         pending = [model_name for model_name in scores if model_name not in run_urls]
         if st.button("Log validation scores to W&B", disabled=not pending):
@@ -848,7 +879,9 @@ elif page == "Hyperparameter Tuning":
             for params, score in zip(grid.cv_results_["params"], grid.cv_results_["mean_test_score"])
         ]
         models["Tuned Random Forest"] = grid.best_estimator_
-        scores["Tuned Random Forest"] = evaluate(y_val, grid.predict(X_val))
+        predictions = grid.predict(X_val)
+        scores["Tuned Random Forest"] = evaluate(y_val, predictions)
+        st.session_state.setdefault("validation_predictions", {})["Tuned Random Forest"] = predictions
 
     runs = st.session_state.grid_runs
     if runs:
