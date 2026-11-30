@@ -1,0 +1,17 @@
+{
+  "os": "macOS-15.6.1-arm64-arm-64bit",
+  "python": "CPython 3.12.6",
+  "startedAt": "2026-11-30T00:55:12.944803Z",
+  "program": "/Users/shilinyan/Documents/GitHub/final_proj/main.py",
+  "codePath": "main.py",
+  "codePathLocal": "main.py",
+  "git": {
+    "remote": "https://github.com/KiranCastelli/final_proj.git",
+    "commit": "90f724a25c051290da6ee3d7670ea898666fae14"
+  },
+  "email": "sy4226@nyu.edu",
+  "root": "/Users/shilinyan/Documents/GitHub/final_proj",
+  "host": "Shilins-MacBook-Pro.local",
+  "executable": "/Library/Frameworks/Python.framework/Versions/3.12/bin/python3",
+  "writerId": "01a229f2-e135-7bfa-9e60-ec39910f3999"
+}

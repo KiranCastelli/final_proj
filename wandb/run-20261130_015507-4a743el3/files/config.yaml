@@ -1,0 +1,44 @@
+_wandb:
+    value:
+        cli_version: 0.31.2
+        e:
+            01a229f2-cc32-75d4-916d-e2efb28fe7c7:
+                codePath: main.py
+                codePathLocal: main.py
+                email: sy4226@nyu.edu
+                executable: /Library/Frameworks/Python.framework/Versions/3.12/bin/python3
+                git:
+                    commit: 90f724a25c051290da6ee3d7670ea898666fae14
+                    remote: https://github.com/KiranCastelli/final_proj.git
+                host: Shilins-MacBook-Pro.local
+                os: macOS-15.6.1-arm64-arm-64bit
+                program: /Users/shilinyan/Documents/GitHub/final_proj/main.py
+                python: CPython 3.12.6
+                root: /Users/shilinyan/Documents/GitHub/final_proj
+                startedAt: "2026-11-30T00:55:07.565786Z"
+                writerId: 01a229f2-cc32-75d4-916d-e2efb28fe7c7
+        m: []
+        python_version: 3.12.6
+        t:
+            "1":
+                - 1
+                - 5
+                - 49
+                - 53
+            "2":
+                - 1
+                - 5
+                - 49
+                - 53
+            "3":
+                - 2
+                - 13
+                - 16
+            "4": 3.12.6
+            "5": 0.31.2
+            "12": 0.31.2
+            "13": darwin-arm64
+model:
+    value: Linear Regression
+target:
+    value: avg_rating

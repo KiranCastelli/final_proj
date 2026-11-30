@@ -43,7 +43,7 @@ FEATURES = [
     "open_hours_per_week",
 ]        # TODO: Column names known BEFORE the outcome. Exclude IDs and the target.
 TARGET_UNIT = "stars"     # TODO: What is one unit of the target? Use that unit to explain MAE.
-WANDB_PROJECT = ""   # TODO: Team's W&B project name. Sign in locally with: wandb login
+WANDB_PROJECT = "paris-hidden-gems"   # TODO: Team's W&B project name. Sign in locally with: wandb login
 
 
 
