@@ -75,7 +75,7 @@ if CSV_FILE and df is None:
 # Keep fitted models when switching pages. Start fresh if the file or column choices change.
 data_key = (CSV_FILE, csv_path.stat().st_mtime_ns if df is not None else None, TARGET, tuple(FEATURES))
 if st.session_state.get("data_key") != data_key:
-    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[], validation_run_urls={}, validation_predictions={})
+    st.session_state.update(data_key=data_key, models={}, scores={}, grid_runs=[], validation_run_urls={}, validation_predictions={}, final_test_result=None, discovery_summary=None)
 
 model_names = ["Linear Regression", "Decision Tree", "Random Forest", "Deep Neural Network", "LimiX-2M"]
 models = st.session_state.models
@@ -980,7 +980,11 @@ elif page == "Hyperparameter Tuning":
         st.write("Lowest validation MAE:", winner)
         if st.button("Evaluate the selected model on the final test set", type="primary"):
             X_test = encode_inputs(X_test_raw, X_train.columns)
-            st.write("Final test scores", evaluate(y_test, predict(winner, models[winner], X_test)))
+            metrics = evaluate(y_test, predict(winner, models[winner], X_test))
+            st.session_state.final_test_result = (winner, models[winner], metrics)
+        test_result = st.session_state.get("final_test_result")
+        if test_result and test_result[0] == winner and test_result[1] is models[winner]:
+            st.write("Final test scores", test_result[2])
 
 # PAGE 6 — Hidden Gems: compare each restaurant's real rating with what the model expects.
 elif page == "Hidden Gems":
@@ -1064,6 +1068,11 @@ Then we compare it with the **real** rating:
                       labels=["< 0.5 km", "0.5–1 km", "1–2 km", "> 2 km"], include_lowest=True)
     overrated_share = (gems["label"] == "Overrated").groupby(distance, observed=True).mean() * 100
     st.bar_chart(overrated_share.rename("% overrated"))
+    st.session_state.discovery_summary = (
+        int(gems["label"].eq("Hidden gem").sum()),
+        int(gems["label"].eq("Overrated").sum()),
+        overrated_share,
+    )
 
     st.caption("Data from May 2021: some restaurants may have closed. Use the TripAdvisor link to check.")
 
@@ -1071,34 +1080,60 @@ Then we compare it with the **real** rating:
 elif page == "Conclusion":
     project_hero(
         "Conclusion", "What we found in Paris restaurant ratings",
-        "Tuned Random Forest led the model comparison. Comparing predicted and actual ratings surfaced 1,326 potential hidden gems.",
+        "See how the models you trained performed and what the restaurant data reveals.",
     )
 
     with st.container(key="conclusion_models"):
-        st.subheader("Tuned Random Forest had the lowest validation error")
-        mae, r_squared = st.columns(2)
-        mae.metric("Validation MAE", "0.364 stars", border=True)
-        r_squared.metric("Validation R²", "0.302", border=True)
-        st.write("The winning forest missed ratings by about a third of a star on average. Its held-out test MAE was also about 0.36 stars.")
-        with st.expander("See the model comparison"):
-            st.dataframe(pd.DataFrame({
-                "Model": ["Tuned Random Forest", "Linear Regression", "Deep Neural Network", "LimiX-2M"],
-                "Validation MAE (stars)": ["0.3640", "0.3732", "0.3803", "0.3808"],
-            }), hide_index=True, width="stretch")
-            st.caption("The tuned forest used 600 trees with no maximum depth. Its five-fold cross-validation MAE was 0.3641 stars.")
+        st.subheader("Model results this session")
+        if not scores:
+            st.info("Train a model on Model Predictions to see its validation scores here.")
+        else:
+            comparison = pd.DataFrame(scores).T.sort_values("MAE")
+            leader = comparison.index[0]
+            missing_models = [name for name in model_names if name not in scores]
+            if len(comparison) == 1:
+                st.write(f"**{leader}** is the only model scored so far.")
+            else:
+                st.write(f"**{leader}** has the lowest validation MAE among the {len(comparison)} models scored so far.")
+            mae, r_squared = st.columns(2)
+            mae.metric("Validation MAE", f"{comparison.loc[leader, 'MAE']:.3f} stars", border=True)
+            r_squared.metric("Validation R²", f"{comparison.loc[leader, 'R²']:.3f}", border=True)
+            if missing_models:
+                st.caption("Still to train: " + ", ".join(missing_models))
+            with st.expander("See the model comparison", expanded=len(comparison) > 1):
+                st.dataframe(comparison.round(4), width="stretch")
+
+            test_result = st.session_state.get("final_test_result")
+            if test_result and test_result[0] == leader and test_result[1] is models.get(leader):
+                test_metrics = test_result[2]
+                st.write(f"**Held-out test:** {test_metrics['MAE']:.3f} stars MAE · R² {test_metrics['R²']:.3f}")
+            else:
+                st.caption("Run the final test on Hyperparameter Tuning to report a held-out score for the selected model.")
 
     discovery, hours = st.columns([1.12, 1])
     with discovery, st.container(key="conclusion_discovery"):
-        st.subheader("1,326 potential hidden gems")
-        st.write("These restaurants scored at least half a star above their model prediction. Another **1,341** scored at least half a star below it.")
-        st.write("About **13%** were flagged as overrated across landmark-distance groups. In this analysis, proximity to a landmark did little to distinguish them.")
+        st.subheader("Hidden gems")
+        summary = st.session_state.get("discovery_summary")
+        if summary is None:
+            st.caption("Open Hidden Gems to calculate the rating gaps and see the results here.")
+        else:
+            gems_count, overrated_count, shares = summary
+            st.write(f"**{gems_count:,} potential hidden gems** scored at least half a star above their model prediction. **{overrated_count:,}** scored at least half a star below it.")
+            if len(shares) > 1:
+                st.write(f"The share flagged as overrated ranged from **{shares.min():.1f}% to {shares.max():.1f}%** across landmark-distance groups.")
+            st.caption("Calculated by the cross-validated model on Hidden Gems.")
 
     with hours, st.container(key="conclusion_hours"):
-        st.subheader("Shorter opening hours went with higher ratings")
-        fewer, more = st.columns(2)
-        fewer.metric("Under 40 hours a week", "4.25 stars")
-        more.metric("Over 80 hours a week", "3.76 stars")
-        st.caption("Group averages are descriptive. Opening hours and location also ranked highly in the feature analysis.")
+        st.subheader("Ratings by weekly opening hours")
+        if df is not None and {"open_hours_per_week", TARGET}.issubset(df.columns):
+            weekly_hours = pd.to_numeric(df["open_hours_per_week"], errors="coerce")
+            ratings = pd.to_numeric(df[TARGET], errors="coerce")
+            under, over = ratings[weekly_hours < 40].mean(), ratings[weekly_hours > 80].mean()
+            if pd.notna(under) and pd.notna(over):
+                fewer, more = st.columns(2)
+                fewer.metric("Under 40 hours a week", f"{under:.2f} stars")
+                more.metric("Over 80 hours a week", f"{over:.2f} stars")
+                st.caption("Average TripAdvisor ratings for the two groups in the dataset.")
 
     with st.container(key="conclusion_recommendation"):
         st.subheader("Use predicted ratings as a starting point")
