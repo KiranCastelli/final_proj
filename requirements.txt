@@ -13,3 +13,4 @@ huggingface-hub
 shap
 wandb
 pydeck
+plotly>=6,<7

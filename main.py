@@ -175,6 +175,60 @@ def predict(name, model, X, progress=None):
     return model.predict(X)
 
 
+def prediction_waterfall(baseline, contributions, row):
+    import plotly.graph_objects as go
+
+    top = contributions.loc[contributions.abs().nlargest(6).index]
+    other = contributions.drop(top.index)
+    labels = ["Reference prediction", *[f"{col.replace('_', ' ').capitalize()} ({row[col]})" for col in top.index]]
+    changes = [baseline, *top.tolist()]
+    if not other.empty:
+        labels.append("Other features")
+        changes.append(float(other.sum()))
+
+    totals = np.cumsum(changes)
+    labels.append("Final prediction")
+    amounts = [*changes, 0]
+    measures = ["absolute", *["relative"] * len(changes[1:]), "total"]
+    display = [f"{baseline:.3f}", *[f"{value:+.3f}" for value in changes[1:]], f"{totals[-1]:.3f}"]
+
+    def trace(step):
+        end = step + 1
+        return go.Waterfall(
+            orientation="h", y=labels[:end], x=amounts[:end], measure=measures[:end],
+            text=display[:end], textposition="outside", hovertemplate="%{y}<br>%{text} stars<extra></extra>",
+            increasing={"marker": {"color": "#2AA198"}}, decreasing={"marker": {"color": "#E27A54"}},
+            totals={"marker": {"color": "#5689C7"}}, connector={"line": {"color": "#94A3B8"}},
+        )
+
+    frames = [
+        go.Frame(
+            name=str(step), data=[trace(step)],
+            layout={"title": {"text": f"Running prediction · {totals[min(step, len(totals) - 1)]:.3f} stars"}},
+        )
+        for step in range(len(labels))
+    ]
+    instant = {"mode": "immediate", "frame": {"duration": 0, "redraw": True}, "transition": {"duration": 0}}
+    playback = {**instant, "frame": {"duration": 680, "redraw": True}, "fromcurrent": False}
+    fig = go.Figure(data=frames[0].data, frames=frames)
+    fig.update_layout(
+        title=frames[0].layout.title, height=max(430, 50 * len(labels) + 145),
+        margin={"l": 10, "r": 30, "t": 105, "b": 105},
+        xaxis={"title": "Predicted rating (stars)", "range": [min(totals) - 0.25, max(totals) + 0.25]},
+        yaxis={"categoryorder": "array", "categoryarray": labels, "range": [len(labels) - 0.5, -0.5]},
+        updatemenus=[{"type": "buttons", "direction": "right", "x": 0, "y": 1.09, "xanchor": "left",
+                      "buttons": [
+                          {"label": "Play", "method": "animate", "args": [None, playback]},
+                          {"label": "Pause", "method": "animate", "args": [[None], instant]},
+                      ]}],
+        sliders=[{"currentvalue": {"prefix": "Step "}, "steps": [
+            {"label": str(step + 1), "method": "animate", "args": [[str(step)], instant]}
+            for step in range(len(labels))
+        ]}],
+    )
+    return fig
+
+
 def evaluate(actual, predicted):
     return {"MAE": mean_absolute_error(actual, predicted),
             "MSE": mean_squared_error(actual, predicted), "R²": r2_score(actual, predicted)}
@@ -807,57 +861,46 @@ elif page == "Feature Importance":
             else:
                 st.write("No feature increased MAE in this sample.")
 
-        try:
-            import shap
-        except ImportError:
-            st.info("Install shap to show the waterfall.")
-        else:
-            row = X_val_raw.iloc[row_number]
-            references = X_train_raw.sample(n=min(8, len(X_train_raw)), random_state=42)
-            # Approximate SHAP by averaging prediction changes across random feature orders.
-            contributions = pd.Series(0.0, index=FEATURES)
-            orders, steps = [], []
-            with st.spinner("Calculating the SHAP waterfall…"):
-                for _, reference in references.iterrows():
-                    order = rng.permutation(FEATURES)
-                    current = reference.copy()
-                    orders.append(order)
+        row = X_val_raw.iloc[row_number]
+        references = X_train_raw.sample(n=min(8, len(X_train_raw)), random_state=42)
+        # Approximate SHAP by averaging prediction changes across random feature orders.
+        contributions = pd.Series(0.0, index=FEATURES)
+        orders, steps = [], []
+        with st.spinner("Calculating the SHAP waterfall…"):
+            for _, reference in references.iterrows():
+                order = rng.permutation(FEATURES)
+                current = reference.copy()
+                orders.append(order)
+                steps.append(current.copy())
+                for col in order:
+                    current[col] = row[col]
                     steps.append(current.copy())
-                    for col in order:
-                        current[col] = row[col]
-                        steps.append(current.copy())
-                paths = predict_rows(pd.DataFrame(steps)).reshape(len(references), -1)
-                for order, predictions in zip(orders, paths):
-                    contributions.loc[order] += np.diff(predictions)
+            paths = predict_rows(pd.DataFrame(steps)).reshape(len(references), -1)
+            for order, predictions in zip(orders, paths):
+                contributions.loc[order] += np.diff(predictions)
 
-            contributions /= len(references)
-            baseline = float(paths[:, 0].mean())
-            explanation = shap.Explanation(
-                values=contributions.to_numpy(), base_values=baseline,
-                data=row[FEATURES].to_numpy(), feature_names=FEATURES,
+        contributions /= len(references)
+        baseline = float(paths[:, 0].mean())
+        st.plotly_chart(prediction_waterfall(baseline, contributions, row))
+        st.caption("Play the explanation or move the slider. Each step adds a SHAP contribution to the running rating.")
+        with st.expander("How to read this prediction"):
+            predicted = baseline + contributions.sum()
+            st.write(
+                f"For validation row {row_number}, {name} predicted **{predicted:.2f} stars**. "
+                f"The waterfall starts at **{baseline:.2f} stars**, the average prediction "
+                f"for {len(references)} reference restaurants from the training set."
             )
-            shap.plots.waterfall(explanation, show=False)
-            fig = plt.gcf()
-            st.pyplot(fig)
-            plt.close(fig)
-            with st.expander("How to read this prediction"):
-                predicted = baseline + contributions.sum()
+            strongest = contributions.abs().idxmax()
+            effect = contributions[strongest]
+            if effect:
+                direction = "up" if effect > 0 else "down"
                 st.write(
-                    f"For validation row {row_number}, {name} predicted **{predicted:.2f} stars**. "
-                    f"The waterfall starts at **{baseline:.2f} stars**, the average prediction "
-                    f"for {len(references)} reference restaurants from the training set."
+                    f"**{strongest} = {row[strongest]}** had the largest contribution "
+                    f"for this restaurant, moving the prediction {direction} by "
+                    f"**{abs(effect):.3f} stars** in this approximate SHAP explanation."
                 )
-                strongest = contributions.abs().idxmax()
-                effect = contributions[strongest]
-                if effect:
-                    direction = "up" if effect > 0 else "down"
-                    st.write(
-                        f"**{strongest} = {row[strongest]}** had the largest contribution "
-                        f"for this restaurant, moving the prediction {direction} by "
-                        f"**{abs(effect):.3f} stars** in this approximate SHAP explanation."
-                    )
-                else:
-                    st.write("The estimated contributions were all zero for this restaurant.")
+            else:
+                st.write("The estimated contributions were all zero for this restaurant.")
 
 # PAGE 5 — Tune settings, track experiments in W&B, and select the best model.
 elif page == "Hyperparameter Tuning":
