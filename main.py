@@ -57,7 +57,7 @@ page = st.sidebar.selectbox("Page", [
     "Business Case and Data", "Data Visualization", "Model Predictions",
     "Feature Importance", "Hyperparameter Tuning", "Hidden Gems", "Conclusion",
 ])
-if page != "Business Case and Data":
+if page not in ("Business Case and Data", "Data Visualization"):
     st.title(page)
 
 #------------------------------LOAD DATA----------------------------------------------
@@ -376,335 +376,136 @@ median hours and flagged them with `hours_listed = No`.
 # The final example uses a correlation heatmap.
 # ==========================================
 elif page == "Data Visualization":
-
-    import matplotlib.pyplot as plt
-    import seaborn as sns
-    import pandas as pd
-    import numpy as np
-    import textwrap
-    import streamlit as st
-
-    TARGET = "avg_rating"
-
-    # ------------------------------------------
-    # 1. Clean price_level
-    # ------------------------------------------
-
-    def clean_price_level(value):
-        if pd.isna(value):
-            return "Unknown"
-
-        value = str(value).strip()
-        normalized = value.replace(" ", "")
-
-        price_mapping = {
-            "€": "Budget",
-            "€€": "Moderate",
-            "€€-€€€": "Moderate–Expensive",
-            "€€€-€€€€": "Expensive–Very Expensive",
-            "€€€": "Expensive",
-            "€€€€": "Very Expensive",
-            "": "Unknown",
-            "nan": "Unknown",
-            "None": "Unknown"
-        }
-
-        return price_mapping.get(normalized, value)
-
-    if "price_level" in data.columns:
-        data["price_level"] = data["price_level"].apply(
-            clean_price_level
-        )
-
-    # ------------------------------------------
-    # 2. Page Introduction
-    # ------------------------------------------
-
-    st.title("Data Visualization")
+    import plotly.express as px
 
     st.markdown("""
-    Explore the relationships between restaurant features
-    and average customer ratings.
+<style>
+.st-key-ratings_hero {
+    border-radius: 30px;
+    padding: clamp(24px, 5vw, 64px);
+    background: radial-gradient(ellipse at 92% 10%, #3b5da7 0%, transparent 58%),
+                radial-gradient(ellipse at 88% 110%, #633c85 0%, transparent 60%),
+                linear-gradient(130deg, #0c1932, #172b50);
+    box-shadow: 0 16px 40px rgb(11 24 49 / 16%);
+}
+.st-key-ratings_hero h1 {
+    color: #f7f9ff;
+    font-family: "Inter", -apple-system, "Segoe UI", sans-serif;
+    font-size: clamp(2.1rem, 5.2vw, 4.5rem);
+    font-weight: 720;
+    letter-spacing: -0.055em;
+    line-height: 1.03;
+    padding: 0;
+}
+.st-key-ratings_hero p { color: #dae6ff; max-width: 46rem; }
+.st-key-ratings_distribution, .st-key-ratings_explore {
+    border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+    background: color-mix(in srgb, currentColor 3%, transparent);
+    border-radius: 24px;
+    padding: clamp(18px, 2.8vw, 34px);
+}
+</style>
+""", unsafe_allow_html=True)
 
-    These visualizations help us understand which factors
-    may influence restaurant quality.
-    """)
+    with st.container(key="ratings_hero"):
+        st.caption("Data Visualization")
+        st.title("What do Paris restaurant ratings tell us?", anchor=False)
+        st.write("See where ratings cluster, then explore how they vary with a restaurant’s price, cuisine, location, and more.")
 
-    # ------------------------------------------
-    # 3. Rating Distribution
-    # ------------------------------------------
+    ratings = data[TARGET]
+    distribution = ratings.value_counts().sort_index().rename_axis("Rating").reset_index(name="Restaurants")
+    distribution["Share"] = distribution["Restaurants"] / len(ratings)
+    distribution["Band"] = np.where(distribution["Rating"] >= 4, "4 stars or more", "Below 4 stars")
 
-    st.subheader("1. Distribution of Restaurant Ratings")
-
-    fig, ax = plt.subplots(figsize=(10, 5))
-
-    sns.histplot(
-        data=data,
-        x=TARGET,
-        bins=20,
-        kde=True,
-        color="steelblue",
-        ax=ax
-    )
-
-    ax.set_title("Distribution of Average Restaurant Ratings")
-    ax.set_xlabel("Average Rating")
-    ax.set_ylabel("Number of Restaurants")
-
-    plt.tight_layout()
-    st.pyplot(fig)
-    plt.close(fig)
-
-    # ------------------------------------------
-    # 4. Feature Selection
-    # ------------------------------------------
-
-    st.subheader("2. Explore Feature Relationships")
-
-    # Use only features that actually exist in the dataset
-    FEATURES = [
-        "price_level",
-        "main_cuisine",
-        "num_cuisines",
-        "arrondissement",
-        "latitude",
-        "longitude",
-        "distance_to_landmark",
-        "claimed",
-        "vegetarian_friendly",
-        "vegan_options",
-        "gluten_free",
-        "breakfast",
-        "brunch",
-        "late_night",
-        "drinks",
-        "reservations",
-        "table_service",
-        "outdoor_seating",
-        "takeout",
-        "delivery",
-        "alcohol",
-        "wheelchair_access",
-        "free_wifi",
-        "hours_listed",
-        "open_days_per_week",
-        "open_hours_per_week"
-    ]
-
-    FEATURES = [
-        feature for feature in FEATURES
-        if feature in data.columns
-        and feature != TARGET
-    ]
-
-    if not FEATURES:
-        st.warning("No matching features were found in the dataset.")
-
-    else:
-        feature = st.selectbox(
-            "Select a feature to explore:",
-            FEATURES
-        )
-
-        plot_data = data[[feature, TARGET]].dropna().copy()
-
-        # --------------------------------------
-        # 5. Numeric Feature Visualization
-        # --------------------------------------
-
-        if pd.api.types.is_numeric_dtype(plot_data[feature]):
-
-            st.write(
-                f"Relationship between {feature} and restaurant ratings"
+    with st.container(key="ratings_distribution"):
+        st.subheader("Where ratings cluster")
+        chart_column, context_column = st.columns([2.35, 1])
+        with chart_column:
+            chart = px.bar(
+                distribution, x="Rating", y="Restaurants", color="Band",
+                color_discrete_map={"4 stars or more": "#527BE3", "Below 4 stars": "#9B86C5"},
+                labels={"Rating": "TripAdvisor rating (stars)"},
+                hover_data={"Share": ":.1%", "Band": False},
+            )
+            chart.update_xaxes(tickmode="array", tickvals=distribution["Rating"].tolist())
+            chart.update_layout(height=320, showlegend=False, margin=dict(l=5, r=8, t=10, b=5))
+            st.plotly_chart(chart)
+        with context_column:
+            st.metric("Rated 4 stars or higher", f"{ratings.ge(4).mean():.0%}")
+            st.caption(
+                f"Across {len(ratings):,} restaurants, the median is **{ratings.median():.1f} stars**. "
+                f"The most common rating is **{ratings.mode().iloc[0]:.1f} stars**."
             )
 
-            # Sample data to improve performance
-            if len(plot_data) > 3000:
-                plot_data = plot_data.sample(
-                    n=3000,
-                    random_state=42
-                )
+    feature_labels = {
+        "price_level": "Price range",
+        "km_to_landmark": "Distance to nearest landmark (km)",
+        "num_cuisines": "Number of cuisines",
+        "open_days_per_week": "Days open per week",
+        "open_hours_per_week": "Hours open per week",
+        "arrondissement": "Paris arrondissement",
+    }
 
-            fig, ax = plt.subplots(figsize=(10, 5))
+    def feature_label(col):
+        return feature_labels.get(col, col.replace("_", " ").capitalize())
 
-            sns.regplot(
-                data=plot_data,
-                x=feature,
-                y=TARGET,
-                scatter_kws={
-                    "alpha": 0.4,
-                    "s": 20
-                },
-                line_kws={
-                    "color": "red"
-                },
-                ax=ax
-            )
-
-            ax.set_title(f"{feature} vs. Average Rating")
-            ax.set_xlabel(feature)
-            ax.set_ylabel("Average Rating")
-
-            plt.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-
-        # --------------------------------------
-        # 6. Categorical Feature Visualization
-        # --------------------------------------
-
+    with st.container(key="ratings_explore"):
+        st.subheader("What changes across restaurant groups?")
+        feature = st.selectbox("Compare ratings by", FEATURES, format_func=feature_label)
+        values = data[feature]
+        if pd.api.types.is_numeric_dtype(values) and values.nunique() > 25:
+            groups = pd.qcut(values, q=8, duplicates="drop")
+            group_order = [str(group) for group in groups.cat.categories]
+            scope = "Eight similarly sized groups where possible. Tied values can combine groups."
         else:
-
-            st.write(
-                f"Restaurant ratings across different {feature} categories"
-            )
-
-            # Keep only the 12 most common categories
-            top_categories = (
-                plot_data[feature]
-                .value_counts()
-                .head(12)
-                .index
-            )
-
-            plot_data = plot_data[
-                plot_data[feature].isin(top_categories)
-            ]
-
-            # Order price levels logically
+            group_order = values.value_counts().head(12).index.tolist()
+            scope = "Showing up to 12 of the most common groups. Unknown values are kept when present."
             if feature == "price_level":
+                price_order = ["€", "€€", "€€-€€€", "€€€", "€€€-€€€€", "€€€€", "Unknown"]
+                price_rank = {price: index for index, price in enumerate(price_order)}
+                group_order.sort(key=lambda value: price_rank.get(str(value).replace(" ", ""), len(price_rank)))
+            elif pd.api.types.is_numeric_dtype(values):
+                group_order.sort()
+            groups = values
 
-                price_order = [
-                    "Budget",
-                    "Moderate",
-                    "Moderate–Expensive",
-                    "Expensive",
-                    "Expensive–Very Expensive",
-                    "Very Expensive",
-                    "Unknown"
-                ]
-
-                category_order = [
-                    item for item in price_order
-                    if item in plot_data[feature].unique()
-                ]
-
-            else:
-                category_order = list(top_categories)
-
-            fig, ax = plt.subplots(figsize=(11, 6))
-
-            sns.boxplot(
-                data=plot_data,
-                x=feature,
-                y=TARGET,
-                order=category_order,
-                ax=ax
-            )
-
-            ax.set_title(f"Restaurant Ratings by {feature}")
-            ax.set_xlabel(feature.replace("_", " ").title())
-            ax.set_ylabel("Average Rating")
-
-            # Improve x-axis labels
-            labels = [
-                textwrap.fill(str(label), width=15)
-                for label in category_order
-            ]
-
-            ax.set_xticklabels(
-                labels,
-                rotation=0,
-                ha="center",
-                fontsize=9
-            )
-
-            plt.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-
-    # ------------------------------------------
-    # 7. Correlation Heatmap
-    # ------------------------------------------
-
-    st.subheader("3. Feature Correlation Heatmap")
-
-    numeric_features = data.select_dtypes(
-        include=np.number
-    ).columns.tolist()
-
-    if TARGET in numeric_features:
-
-        # Limit the heatmap to relevant numeric features
-        heatmap_features = [
-            feature for feature in FEATURES
-            if feature in numeric_features
-        ]
-
-        if TARGET not in heatmap_features:
-            heatmap_features.append(TARGET)
-
-        if len(heatmap_features) >= 2:
-
-            corr_data = data[heatmap_features]
-
-            # Sample for faster correlation calculation
-            if len(corr_data) > 10000:
-                corr_data = corr_data.sample(
-                    n=10000,
-                    random_state=42
-                )
-
-            corr_matrix = corr_data.corr()
-
-            fig, ax = plt.subplots(
-                figsize=(12, 9)
-            )
-
-            sns.heatmap(
-                corr_matrix,
-                annot=True,
-                cmap="coolwarm",
-                fmt=".2f",
-                center=0,
-                linewidths=0.5,
-                ax=ax
-            )
-
-            ax.set_title("Correlation Between Numeric Features")
-
-            plt.tight_layout()
-            st.pyplot(fig)
-            plt.close(fig)
-
-            # Show features most correlated with ratings
-            st.subheader("Features Most Correlated with Ratings")
-
-            target_corr = (
-                corr_matrix[TARGET]
-                .drop(TARGET)
-                .sort_values(
-                    key=abs,
-                    ascending=False
-                )
-            )
-
-            st.dataframe(
-                target_corr.rename(
-                    "Correlation with Average Rating"
-                ).to_frame(),
-                use_container_width=True
-            )
-
-        else:
-            st.info(
-                "Not enough numeric features for a correlation heatmap."
-            )
-
-    else:
-        st.warning(
-            "The target column avg_rating was not found."
+        summary = ratings.groupby(groups.astype(str)).agg(Average="mean", Restaurants="size")
+        summary = summary.reindex([str(group) for group in group_order]).rename_axis("Group").reset_index()
+        chart = px.scatter(
+            summary, x="Average", y="Group", size="Restaurants", size_max=19,
+            custom_data=["Restaurants"], labels={"Average": "Average rating (stars)", "Group": feature_label(feature)},
         )
+        chart.update_traces(
+            marker=dict(color="#527BE3", opacity=0.85, line=dict(width=1, color="#B5C9FF")),
+            hovertemplate="%{y}<br>%{x:.2f} stars<br>%{customdata[0]:,} restaurants<extra></extra>",
+        )
+        chart.add_vline(x=ratings.mean(), line_dash="dot", line_color="#9B86C5")
+        chart.update_yaxes(type="category", categoryorder="array", categoryarray=summary["Group"].tolist(), autorange="reversed")
+        chart.update_layout(height=max(300, len(summary) * 28 + 105), margin=dict(l=8, r=20, t=8, b=5))
+        st.plotly_chart(chart)
+        if len(summary) > 1:
+            low = summary.loc[summary["Average"].idxmin()]
+            high = summary.loc[summary["Average"].idxmax()]
+            st.write(
+                f"Among the groups shown, average ratings range from **{low['Average']:.2f} stars** "
+                f"for **{low['Group']}** to **{high['Average']:.2f} stars** for **{high['Group']}**."
+            )
+        st.caption(f"The dotted line is the overall mean of {ratings.mean():.2f} stars. Dot size shows group size. {scope}")
+
+    with st.expander("Explore numeric correlations"):
+        numeric = data[[*FEATURES, TARGET]].select_dtypes(include=np.number)
+        if numeric.shape[1] > 1:
+            labels = {**{col: feature_label(col) for col in numeric.columns}, TARGET: "TripAdvisor rating"}
+            correlations = numeric.rename(columns=labels).corr()
+            chart = px.imshow(
+                correlations, color_continuous_scale=["#B15AA2", "#F0EFF6", "#3B62CA"],
+                zmin=-1, zmax=1, aspect="auto", text_auto=".2f",
+                labels={"color": "Pearson r"},
+            )
+            chart.update_layout(height=510, margin=dict(l=8, r=8, t=8, b=8))
+            st.plotly_chart(chart)
+            st.caption("Pearson correlation measures linear association between numeric variables. Values near zero can still hide nonlinear patterns.")
+        else:
+            st.info("There are too few numeric features to show a correlation matrix.")
 
 
 # PAGE 3 — Predict the same numeric target with all five models.
