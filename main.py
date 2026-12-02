@@ -57,7 +57,7 @@ page = st.sidebar.selectbox("Page", [
     "Business Case and Data", "Data Visualization", "Model Predictions",
     "Feature Importance", "Hyperparameter Tuning", "Hidden Gems", "Conclusion",
 ])
-if page not in ("Business Case and Data", "Data Visualization", "Model Predictions", "Conclusion"):
+if page not in ("Business Case and Data", "Data Visualization", "Model Predictions", "Feature Importance", "Conclusion"):
     st.title(page)
 
 #------------------------------LOAD DATA----------------------------------------------
@@ -702,11 +702,14 @@ elif page == "Model Predictions":
 
 # PAGE 4 — Explain any fitted model using the same validation data.
 elif page == "Feature Importance":
+    project_hero(
+        "Feature Importance", "What drives restaurant ratings?",
+        "See which inputs matter across restaurants and what moved one restaurant’s predicted rating.",
+    )
     if not models:
         st.info("Train a model on Model Predictions, then return here to explore what drives its ratings.")
         st.stop()
 
-    st.caption("See which inputs matter across restaurants and what moved one restaurant’s predicted rating.")
     with st.form("feature_explanation"):
         model_column, restaurant_column = st.columns(2)
         name = model_column.selectbox("Model to explain", list(models))
