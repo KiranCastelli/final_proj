@@ -651,49 +651,62 @@ elif page == "Data Visualization":
 
 # PAGE 3 — Predict the same numeric target with all five models.
 elif page == "Model Predictions":
-    st.caption("Built with StableAI LimiX · [Model license](https://huggingface.co/stable-ai/LimiX-1_2M/blob/94d0cac/LICENSE)")
-    choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
-    st.subheader("Choose a prediction model")
-    name = st.selectbox("Model", choices)
-    if name != "Tuned Random Forest" and st.button("Train selected model", type="primary"):
-        progress = st.progress(10, text=f"Preparing {name}…")
-        try:
-            if name == "Deep Neural Network":
-                model = train_network(X_train, y_train, progress)
-            elif name == "LimiX-2M":
-                progress.progress(25, text="Loading LimiX-2M checkpoint and examples…")
-                model = fit_limix(X_train, y_train)
-            else:
-                if name == "Linear Regression":
-                    model = LinearRegression()  # Lab 04: fit a linear baseline.
-                elif name == "Decision Tree":
-                    # Lab 06: https://colab.research.google.com/drive/1VK_sQIH9VfEE1Z8e5CtJIbdu4ASAvxXk
-                    # Lab 06 uses depth 3 to illustrate a small tree. Use regression for this target.
-                    model = DecisionTreeRegressor(max_depth=3, random_state=42)
-                elif name == "Random Forest":
-                    # Lab 07 regression baseline: average the predictions of 100 trees.
-                    model = RandomForestRegressor(n_estimators=100, random_state=42)
-                progress.progress(25, text=f"Fitting {name}…")
-                model.fit(X_train, y_train)
-            progress.progress(80, text="Scoring validation predictions…")
-            predictions = predict(name, model, X_val, progress)
-            scores[name] = evaluate(y_val, predictions)
-            st.session_state.setdefault("validation_predictions", {})[name] = predictions
-            models[name] = model
-            st.session_state.setdefault("validation_run_urls", {}).pop(name, None)
-            progress.progress(100, text=f"{name} complete")
-        except ImportError as error:
-            progress.empty()
-            st.error(f"Install the missing model dependency first: {error}")
-        except Exception as error:
-            progress.empty()
-            if name != "LimiX-2M":
-                raise
-            st.error(f"LimiX-2M could not complete this run: {error}")
+    comparison_panel = st.container(border=True)
 
-    if name in models:
-        with st.container(border=True):
-            st.subheader("Predict a restaurant rating")
+    with st.expander("Train a model", expanded=not scores):
+        choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
+        name = st.selectbox("Model", choices)
+        if name != "Tuned Random Forest" and st.button("Train selected model", type="primary"):
+            progress = st.progress(10, text=f"Preparing {name}…")
+            try:
+                if name == "Deep Neural Network":
+                    model = train_network(X_train, y_train, progress)
+                elif name == "LimiX-2M":
+                    progress.progress(25, text="Loading LimiX-2M checkpoint and examples…")
+                    model = fit_limix(X_train, y_train)
+                else:
+                    if name == "Linear Regression":
+                        model = LinearRegression()  # Lab 04: fit a linear baseline.
+                    elif name == "Decision Tree":
+                        # Lab 06: https://colab.research.google.com/drive/1VK_sQIH9VfEE1Z8e5CtJIbdu4ASAvxXk
+                        # Lab 06 uses depth 3 to illustrate a small tree. Use regression for this target.
+                        model = DecisionTreeRegressor(max_depth=3, random_state=42)
+                    elif name == "Random Forest":
+                        # Lab 07 regression baseline: average the predictions of 100 trees.
+                        model = RandomForestRegressor(n_estimators=100, random_state=42)
+                    progress.progress(25, text=f"Fitting {name}…")
+                    model.fit(X_train, y_train)
+                progress.progress(80, text="Scoring validation predictions…")
+                predictions = predict(name, model, X_val, progress)
+                scores[name] = evaluate(y_val, predictions)
+                st.session_state.setdefault("validation_predictions", {})[name] = predictions
+                models[name] = model
+                st.session_state.setdefault("validation_run_urls", {}).pop(name, None)
+                progress.progress(100, text=f"{name} complete")
+            except ImportError as error:
+                progress.empty()
+                st.error(f"Install the missing model dependency first: {error}")
+            except Exception as error:
+                progress.empty()
+                if name != "LimiX-2M":
+                    raise
+                st.error(f"LimiX-2M could not complete this run: {error}")
+        st.caption("Built with StableAI LimiX · [Model license](https://huggingface.co/stable-ai/LimiX-1_2M/blob/94d0cac/LICENSE)")
+
+    with comparison_panel:
+        st.subheader("Model comparison")
+        if scores:
+            comparison = pd.DataFrame(scores).T.sort_values("MAE")
+            best_model = comparison.index[0]
+            st.markdown(f"Lowest validation MAE · **{best_model}** · **{comparison.iloc[0]['MAE']:.3f} stars**")
+            st.dataframe(comparison.round(3), width="stretch")
+            st.caption("Ranked by mean absolute error on the same validation restaurants. Lower MAE is better.")
+        else:
+            st.info("Train a model below to see its validation score. Train more models to compare them here.")
+
+    if models:
+        with st.expander("Predict a restaurant rating"):
+            prediction_model = st.selectbox("Prediction model", list(comparison.index), key="prediction_model")
             labels = {
                 "price_level": "Price range",
                 "km_to_landmark": "Distance to nearest landmark (km)",
@@ -734,80 +747,79 @@ elif page == "Model Predictions":
                     profiles = pd.DataFrame([values])
                 else:
                     profiles = X_train_raw.sample(n=min(32, len(X_train_raw)), random_state=42).assign(**values)
-                with st.spinner(f"Predicting with {name}…"):
+                with st.spinner(f"Predicting with {prediction_model}…"):
                     encoded = encode_inputs(profiles, X_train.columns)
-                    rating = predict(name, models[name], encoded).mean()
-                st.success(f"**{rating:.2f} {TARGET_UNIT} out of 5** · {name}")
-    else:
-        st.info("Train the selected model to unlock the restaurant prediction form.")
+                    rating = predict(prediction_model, models[prediction_model], encoded).mean()
+                st.success(f"**{rating:.2f} {TARGET_UNIT} out of 5** · {prediction_model}")
 
     if scores:
-        comparison = pd.DataFrame(scores).T
-        st.subheader("Compare validation scores")
-        st.caption("All models were scored on the same restaurants.")
-        st.dataframe(comparison)
-        metric = st.selectbox("Compare models by", ["MAE", "MSE", "R²"])
-        st.bar_chart(comparison[metric], color="#2AA198")
+        with st.expander("Validation charts"):
+            metric = st.selectbox("Compare models by", ["MAE", "MSE", "R²"])
+            st.bar_chart(comparison[metric], color="#2AA198")
 
-        validation_predictions = st.session_state.get("validation_predictions", {})
-        if validation_predictions:
-            import altair as alt
+            validation_predictions = st.session_state.get("validation_predictions", {})
+            if validation_predictions:
+                import altair as alt
 
-            st.subheader("Actual vs. predicted ratings")
-            model_name = st.selectbox("Model to plot", list(validation_predictions))
-            results = pd.DataFrame({
-                "Actual": y_val.to_numpy(),
-                "Predicted": validation_predictions[model_name],
-            })
-            results["Error"] = results["Predicted"] - results["Actual"]
-            results["Direction"] = np.where(results["Error"] >= 0, "At or above actual", "Below actual")
-            low = min(1, results["Predicted"].min())
-            high = max(5, results["Predicted"].max())
-            scale = alt.Scale(domain=[low, high])
-            diagonal = alt.Chart(pd.DataFrame({"Actual": [low, high], "Predicted": [low, high]})).mark_line(
-                color="#94a3b8", strokeDash=[5, 5]
-            ).encode(x="Actual:Q", y="Predicted:Q")
-            dots = alt.Chart(results).mark_circle(size=35, opacity=0.36).encode(
-                x=alt.X("Actual:Q", title="Actual rating (stars)", scale=scale),
-                y=alt.Y("Predicted:Q", title="Predicted rating (stars)", scale=scale),
-                color=alt.Color("Direction:N", scale=alt.Scale(
-                    domain=["At or above actual", "Below actual"], range=["#2AA198", "#E27A54"]
-                ), legend=alt.Legend(title=None, orient="top")),
-                tooltip=["Actual:Q", alt.Tooltip("Predicted:Q", format=".2f"), alt.Tooltip("Error:Q", format="+.2f")],
-            )
-            st.altair_chart((diagonal + dots).properties(height=340))
-            st.caption("Each dot is a validation restaurant. The dashed line marks a perfect prediction.")
-        run_urls = st.session_state.setdefault("validation_run_urls", {})
-        pending = [model_name for model_name in scores if model_name not in run_urls]
-        if st.button("Log validation scores to W&B", disabled=not pending):
-            try:
-                import wandb
+                st.subheader("Actual vs. predicted ratings")
+                model_name = st.selectbox("Model to plot", list(validation_predictions))
+                results = pd.DataFrame({
+                    "Actual": y_val.to_numpy(),
+                    "Predicted": validation_predictions[model_name],
+                })
+                results["Error"] = results["Predicted"] - results["Actual"]
+                results["Direction"] = np.where(results["Error"] >= 0, "At or above actual", "Below actual")
+                low = min(1, results["Predicted"].min())
+                high = max(5, results["Predicted"].max())
+                scale = alt.Scale(domain=[low, high])
+                diagonal = alt.Chart(pd.DataFrame({"Actual": [low, high], "Predicted": [low, high]})).mark_line(
+                    color="#94a3b8", strokeDash=[5, 5]
+                ).encode(x="Actual:Q", y="Predicted:Q")
+                dots = alt.Chart(results).mark_circle(size=35, opacity=0.36).encode(
+                    x=alt.X("Actual:Q", title="Actual rating (stars)", scale=scale),
+                    y=alt.Y("Predicted:Q", title="Predicted rating (stars)", scale=scale),
+                    color=alt.Color("Direction:N", scale=alt.Scale(
+                        domain=["At or above actual", "Below actual"], range=["#2AA198", "#E27A54"]
+                    ), legend=alt.Legend(title=None, orient="top")),
+                    tooltip=["Actual:Q", alt.Tooltip("Predicted:Q", format=".2f"), alt.Tooltip("Error:Q", format="+.2f")],
+                )
+                st.altair_chart((diagonal + dots).properties(height=340))
+                st.caption("Each dot is a validation restaurant. The dashed line marks a perfect prediction.")
 
-                with st.spinner("Logging validation scores to W&B…"):
-                    for model_name in pending:
-                        metrics = scores[model_name]
-                        with wandb.init(
-                            project=WANDB_PROJECT, name=model_name, job_type="validation",
-                            config={"model": model_name, "target": TARGET},
-                        ) as run:
-                            run.log({"val_mae": metrics["MAE"], "val_mse": metrics["MSE"], "val_r2": metrics["R²"]})
-                        run_urls[model_name] = run.url
-            except Exception:
-                logging.exception("W&B validation logging failed")
-                st.error("Could not log to W&B. Check WANDB_API_KEY and your project access.")
-        if run_urls:
-            with st.expander("Open logged runs in W&B"):
-                for model_name, url in run_urls.items():
-                    st.markdown(f"- [{model_name}]({url})")
-        if "LimiX-2M" in scores and len(X_train) > LIMIX_TRAIN_ROWS:
-            st.caption(f"LimiX-2M used {LIMIX_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
-        with st.expander("How to read these scores"):
+        with st.expander("Weights & Biases tracking"):
+            run_urls = st.session_state.setdefault("validation_run_urls", {})
+            pending = [model_name for model_name in scores if model_name not in run_urls]
+            if st.button("Log validation scores to W&B", disabled=not pending):
+                try:
+                    import wandb
+
+                    with st.spinner("Logging validation scores to W&B…"):
+                        for model_name in pending:
+                            metrics = scores[model_name]
+                            with wandb.init(
+                                project=WANDB_PROJECT, name=model_name, job_type="validation",
+                                config={"model": model_name, "target": TARGET},
+                            ) as run:
+                                run.log({"val_mae": metrics["MAE"], "val_mse": metrics["MSE"], "val_r2": metrics["R²"]})
+                            run_urls[model_name] = run.url
+                except Exception:
+                    logging.exception("W&B validation logging failed")
+                    st.error("Could not log to W&B. Check WANDB_API_KEY and your project access.")
+            if run_urls:
+                with st.expander("Open logged runs in W&B"):
+                    for model_name, url in run_urls.items():
+                        st.markdown(f"- [{model_name}]({url})")
+
+        with st.expander("How to read the scores"):
+            if "LimiX-2M" in scores and len(X_train) > LIMIX_TRAIN_ROWS:
+                st.caption(f"LimiX-2M used {LIMIX_TRAIN_ROWS:,} training rows and the same validation rows as the other models.")
             st.markdown(
                 "**MAE** is the average size of a prediction error in stars. Lower is better.\n\n"
                 "**MSE** gives more weight to larger errors by squaring them. Lower is better.\n\n"
                 "**R²** measures how much squared error the model saves compared with predicting "
                 "the validation set's average rating for every restaurant. Higher is better."
             )
+
 # PAGE 4 — Explain any fitted model using the same validation data.
 elif page == "Feature Importance":
     if not models:
