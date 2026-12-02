@@ -703,13 +703,15 @@ elif page == "Model Predictions":
 # PAGE 4 — Explain any fitted model using the same validation data.
 elif page == "Feature Importance":
     if not models:
-        st.info("Train a model on the Model Predictions page first.")
+        st.info("Train a model on Model Predictions, then return here to explore what drives its ratings.")
         st.stop()
 
+    st.caption("See which inputs matter across restaurants and what moved one restaurant’s predicted rating.")
     with st.form("feature_explanation"):
-        name = st.selectbox("Model to explain", list(models))
-        row_number = st.selectbox("Validation row to explain", range(len(X_val_raw)))
-        show_explanation = st.form_submit_button("Explain model and prediction")
+        model_column, restaurant_column = st.columns(2)
+        name = model_column.selectbox("Model to explain", list(models))
+        row_number = restaurant_column.selectbox("Validation restaurant", range(len(X_val_raw)))
+        show_explanation = st.form_submit_button("Explain model and prediction", type="primary")
 
     if show_explanation:
         def predict_rows(rows):
@@ -740,18 +742,21 @@ elif page == "Feature Importance":
             }
             top = pd.Series(importance).nlargest(10)
 
-        st.write(f"{name} feature importance")
-        st.bar_chart(top.rename("Increase in MAE (stars)"), sort=False)
-        with st.expander("How to read feature importance"):
-            st.write(
-                f"Each bar shows how much {name}'s average error changed when one feature "
-                f"was shuffled across {len(sample)} validation restaurants. "
-                f"A larger positive bar means shuffling that feature hurt predictions more."
-            )
-            if top.iloc[0] > 0:
-                st.write(f"Shuffling **{top.index[0]}** increased MAE the most, by **{top.iloc[0]:.3f} stars**.")
-            else:
-                st.write("No feature increased MAE in this sample.")
+        with st.container(border=True):
+            st.subheader("What matters across restaurants")
+            st.caption(name)
+            chart = top.rename(index=lambda col: col.replace("_", " ").capitalize())
+            st.bar_chart(chart.rename("Increase in MAE (stars)"), sort=False, color="#527BE3")
+            with st.expander("How to read feature importance"):
+                st.write(
+                    f"Each bar shows how much {name}'s average error changed when one feature "
+                    f"was shuffled across {len(sample)} validation restaurants. "
+                    f"A larger positive bar means shuffling that feature hurt predictions more."
+                )
+                if top.iloc[0] > 0:
+                    st.write(f"Shuffling **{top.index[0]}** increased MAE the most, by **{top.iloc[0]:.3f} stars**.")
+                else:
+                    st.write("No feature increased MAE in this sample.")
 
         row = X_val_raw.iloc[row_number]
         references = X_train_raw.sample(n=min(8, len(X_train_raw)), random_state=42)
@@ -773,26 +778,28 @@ elif page == "Feature Importance":
 
         contributions /= len(references)
         baseline = float(paths[:, 0].mean())
-        st.plotly_chart(prediction_waterfall(baseline, contributions, row))
-        st.caption("Play the explanation or move the slider. Each step adds a SHAP contribution to the running rating.")
-        with st.expander("How to read this prediction"):
-            predicted = baseline + contributions.sum()
-            st.write(
-                f"For validation row {row_number}, {name} predicted **{predicted:.2f} stars**. "
-                f"The waterfall starts at **{baseline:.2f} stars**, the average prediction "
-                f"for {len(references)} reference restaurants from the training set."
-            )
-            strongest = contributions.abs().idxmax()
-            effect = contributions[strongest]
-            if effect:
-                direction = "up" if effect > 0 else "down"
+        with st.container(border=True):
+            st.subheader("What moved this prediction")
+            st.plotly_chart(prediction_waterfall(baseline, contributions, row))
+            st.caption("Play the explanation or move the slider. Each step adds a SHAP contribution to the running rating.")
+            with st.expander("How to read this prediction"):
+                predicted = baseline + contributions.sum()
                 st.write(
-                    f"**{strongest} = {row[strongest]}** had the largest contribution "
-                    f"for this restaurant, moving the prediction {direction} by "
-                    f"**{abs(effect):.3f} stars** in this approximate SHAP explanation."
+                    f"For validation row {row_number}, {name} predicted **{predicted:.2f} stars**. "
+                    f"The waterfall starts at **{baseline:.2f} stars**, the average prediction "
+                    f"for {len(references)} reference restaurants from the training set."
                 )
-            else:
-                st.write("The estimated contributions were all zero for this restaurant.")
+                strongest = contributions.abs().idxmax()
+                effect = contributions[strongest]
+                if effect:
+                    direction = "up" if effect > 0 else "down"
+                    st.write(
+                        f"**{strongest} = {row[strongest]}** had the largest contribution "
+                        f"for this restaurant, moving the prediction {direction} by "
+                        f"**{abs(effect):.3f} stars** in this approximate SHAP explanation."
+                    )
+                else:
+                    st.write("The estimated contributions were all zero for this restaurant.")
 
 # PAGE 5 — Tune settings, track experiments in W&B, and select the best model.
 elif page == "Hyperparameter Tuning":
