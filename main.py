@@ -57,7 +57,8 @@ page = st.sidebar.selectbox("Page", [
     "Business Case and Data", "Data Visualization", "Model Predictions",
     "Feature Importance", "Hyperparameter Tuning", "Hidden Gems", "Conclusion",
 ])
-st.title(page)
+if page != "Business Case and Data":
+    st.title(page)
 
 #------------------------------LOAD DATA----------------------------------------------
 
@@ -270,24 +271,86 @@ if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
 
 # PAGE 1 — Business case and data
 if page == "Business Case and Data":
-    st.subheader("Hidden Gems of Paris: what *should* this restaurant be rated?")
-
     st.markdown("""
+<style>
+.st-key-intro_hero {
+    position: relative;
+    overflow: hidden;
+    border-radius: 30px;
+    padding: clamp(24px, 5vw, 64px);
+    background: radial-gradient(ellipse at 92% 10%, #3559a3 0%, transparent 58%),
+                radial-gradient(ellipse at 88% 110%, #4b3b76 0%, transparent 54%),
+                linear-gradient(130deg, #0c1932, #172b50);
+    box-shadow: 0 16px 40px rgb(11 24 49 / 16%);
+}
+.st-key-intro_hero h1 {
+    max-width: 860px;
+    color: #f7f9ff;
+    font-family: "Inter", -apple-system, "Segoe UI", sans-serif;
+    font-size: clamp(2.1rem, 5.2vw, 4.5rem);
+    font-weight: 720;
+    line-height: 1.03;
+    letter-spacing: -0.055em;
+    padding: 0;
+}
+.st-key-intro_hero h1 em { color: #bed6ff; }
+.st-key-intro_hero p {
+    color: #cbd9f5;
+    font-size: 0.9rem;
+    font-weight: 600;
+    letter-spacing: 0.035em;
+}
+.st-key-intro_problem, .st-key-intro_audience, .st-key-intro_data, .st-key-intro_preview {
+    border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+    background: color-mix(in srgb, currentColor 3%, transparent);
+    border-radius: 22px;
+    padding: clamp(18px, 2.6vw, 32px);
+}
+.st-key-intro_problem p, .st-key-intro_audience p, .st-key-intro_data p,
+.st-key-intro_problem li, .st-key-intro_data li { line-height: 1.65; }
+.st-key-intro_problem li + li, .st-key-intro_data li + li { margin-top: 0.55rem; }
+.st-key-intro_stats [data-testid="stMetric"] {
+    border-radius: 18px;
+    background: color-mix(in srgb, currentColor 4%, transparent);
+}
+</style>
+""", unsafe_allow_html=True)
+
+    with st.container(key="intro_hero"):
+        st.caption(page)
+        st.title("Hidden Gems of Paris: what *should* this restaurant be rated?", anchor=False)
+
+    if df is not None:
+        with st.container(key="intro_stats"):
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Restaurants", f"{len(df):,}", border=True)
+            c2.metric("Features", len(FEATURES), border=True)
+            c3.metric("Average rating", f"{df[TARGET].mean():.2f} stars", border=True)
+
+    problem_card, audience_card = st.columns([1.3, 1])
+    with problem_card, st.container(key="intro_problem"):
+        st.markdown("""
 **The problem.** Star ratings drive where people eat, but they fail in two ways:
 - **Cold start:** a new restaurant has only a handful of reviews, so its rating is mostly noise.
   Apps like Yelp, Google Maps, TripAdvisor and Beli still have to decide where to rank it.
 - **Hype vs. quality:** some restaurants look great on paper but disappoint, while others are
   better than they look. In Paris, places next to the Eiffel Tower or the Louvre can live off tourists.
-
+""")
+    with audience_card, st.container(key="intro_audience"):
+        st.markdown("""
 **Who uses our app.** Restaurant platforms can use our predicted rating to rank new restaurants
 until enough reviews arrive. Diners can compare a restaurant's real rating with its predicted
 rating to spot **hidden gems** (real > predicted) and **overrated** spots (real < predicted).
 """)
-    st.markdown("""
+
+    with st.container(key="intro_data"):
+        data_summary, data_features = st.columns([1, 1.45])
+        data_summary.markdown("""
 **The data.** [TripAdvisor European restaurants](https://www.kaggle.com/datasets/stefanoleone992/tripadvisor-european-restaurants)
 on Kaggle, scraped in May 2021. We kept **Paris restaurants with a rating and at least 20 reviews**.
 **One row = one restaurant.**
-
+""")
+        data_features.markdown("""
 - **Target:** `avg_rating`, the TripAdvisor rating from 1 to 5 **stars** (in 0.5 steps).
 - **Inputs (26):** price level, cuisine, arrondissement, location and distance to the nearest landmark,
   dietary options, meals served, services (reservations, takeout, outdoor seating…) and opening hours.
@@ -296,18 +359,13 @@ on Kaggle, scraped in May 2021. We kept **Paris restaurants with a rating and at
   They are calculated from reviews, so using them would give away the answer.
 """)
     if df is not None:
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Restaurants", f"{len(df):,}")
-        c2.metric("Features", len(FEATURES))
-        c3.metric("Average rating", f"{df[TARGET].mean():.2f} stars")
-
-        st.dataframe(df.head())
-                # Our cleaning filled missing attributes with "Unknown" instead of blanks.
-        unknown = (df == "Unknown").sum()
-        unknown = unknown[unknown > 0].sort_values(ascending=False)
-        st.write("“Unknown” values per column", unknown)
-
-        st.markdown("""
+        with st.container(key="intro_preview"):
+            st.dataframe(df.head())
+            with st.expander("“Unknown” values per column"):
+                unknown = (df == "Unknown").sum()
+                unknown = unknown[unknown > 0].sort_values(ascending=False)
+                st.write(unknown)
+                st.markdown("""
 **Missing values.** TripAdvisor does not list every attribute for every restaurant
 (for example, reservations are unknown for about 60% of places). Instead of dropping those rows,
 we keep **"Unknown" as its own category**. For 1,779 restaurants with no opening hours, we used the
