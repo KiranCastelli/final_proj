@@ -57,7 +57,7 @@ page = st.sidebar.selectbox("Page", [
     "Business Case and Data", "Data Visualization", "Model Predictions",
     "Feature Importance", "Hyperparameter Tuning", "Hidden Gems", "Conclusion",
 ])
-if page not in ("Business Case and Data", "Data Visualization"):
+if page not in ("Business Case and Data", "Data Visualization", "Model Predictions", "Conclusion"):
     st.title(page)
 
 #------------------------------LOAD DATA----------------------------------------------
@@ -270,6 +270,48 @@ if page in ("Model Predictions", "Feature Importance", "Hyperparameter Tuning"):
 #----------------------------------------PAGES------------------------------------------
 
 # PAGE 1 — Business case and data
+def project_hero(label, title, description):
+    st.markdown("""
+<style>
+.st-key-project_hero {
+    border-radius: 30px;
+    padding: clamp(24px, 5vw, 64px);
+    background: radial-gradient(ellipse at 92% 10%, #3b5da7 0%, transparent 58%),
+                radial-gradient(ellipse at 88% 110%, #633c85 0%, transparent 60%),
+                linear-gradient(130deg, #0c1932, #172b50);
+    box-shadow: 0 16px 40px rgb(11 24 49 / 16%);
+}
+.st-key-project_hero h1 {
+    color: #f7f9ff;
+    font-family: "Inter", -apple-system, "Segoe UI", sans-serif;
+    font-size: clamp(2.1rem, 5.2vw, 4.5rem);
+    font-weight: 720;
+    letter-spacing: -0.055em;
+    line-height: 1.10;
+    margin-bottom: 0.65rem;
+    padding: 0;
+}
+.st-key-project_hero p { color: #dae6ff; max-width: 46rem; line-height: 1.55; }
+.st-key-project_hero [data-testid="stHeading"] { margin-bottom: 0.45rem; }
+.st-key-ratings_distribution, .st-key-ratings_explore,
+.st-key-model_comparison, .st-key-conclusion_models, .st-key-conclusion_discovery,
+.st-key-conclusion_hours, .st-key-conclusion_recommendation {
+    border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
+    background: color-mix(in srgb, currentColor 3%, transparent);
+    border-radius: 24px;
+    padding: clamp(18px, 2.8vw, 34px);
+}
+.st-key-model_comparison, .st-key-conclusion_models, .st-key-conclusion_discovery { border-top: 3px solid #6688e2; }
+.st-key-conclusion_recommendation { border-top: 3px solid #8770c2; }
+</style>
+""", unsafe_allow_html=True)
+
+    with st.container(key="project_hero"):
+        st.caption(label)
+        st.title(title, anchor=False)
+        st.write(description)
+
+
 if page == "Business Case and Data":
     st.markdown("""
 <style>
@@ -378,39 +420,10 @@ median hours and flagged them with `hours_listed = No`.
 elif page == "Data Visualization":
     import plotly.express as px
 
-    st.markdown("""
-<style>
-.st-key-ratings_hero {
-    border-radius: 30px;
-    padding: clamp(24px, 5vw, 64px);
-    background: radial-gradient(ellipse at 92% 10%, #3b5da7 0%, transparent 58%),
-                radial-gradient(ellipse at 88% 110%, #633c85 0%, transparent 60%),
-                linear-gradient(130deg, #0c1932, #172b50);
-    box-shadow: 0 16px 40px rgb(11 24 49 / 16%);
-}
-.st-key-ratings_hero h1 {
-    color: #f7f9ff;
-    font-family: "Inter", -apple-system, "Segoe UI", sans-serif;
-    font-size: clamp(2.1rem, 5.2vw, 4.5rem);
-    font-weight: 720;
-    letter-spacing: -0.055em;
-    line-height: 1.03;
-    padding: 0;
-}
-.st-key-ratings_hero p { color: #dae6ff; max-width: 46rem; }
-.st-key-ratings_distribution, .st-key-ratings_explore {
-    border: 1px solid color-mix(in srgb, currentColor 13%, transparent);
-    background: color-mix(in srgb, currentColor 3%, transparent);
-    border-radius: 24px;
-    padding: clamp(18px, 2.8vw, 34px);
-}
-</style>
-""", unsafe_allow_html=True)
-
-    with st.container(key="ratings_hero"):
-        st.caption("Data Visualization")
-        st.title("What do Paris restaurant ratings tell us?", anchor=False)
-        st.write("See where ratings cluster, then explore how they vary with a restaurant’s price, cuisine, location, and more.")
+    project_hero(
+        "Data Visualization", "What do Paris restaurant ratings tell us?",
+        "See where ratings cluster, then explore how they vary with a restaurant’s price, cuisine, location, and more.",
+    )
 
     ratings = data[TARGET]
     distribution = ratings.value_counts().sort_index().rename_axis("Rating").reset_index(name="Restaurants")
@@ -510,7 +523,11 @@ elif page == "Data Visualization":
 
 # PAGE 3 — Predict the same numeric target with all five models.
 elif page == "Model Predictions":
-    comparison_panel = st.container(border=True)
+    project_hero(
+        "Model Predictions", "How well can we predict a rating?",
+        "Compare five models on the same validation restaurants, then try a prediction with your own inputs.",
+    )
+    comparison_panel = st.container(key="model_comparison")
 
     with st.expander("Train a model", expanded=not scores):
         choices = model_names + (["Tuned Random Forest"] if "Tuned Random Forest" in models else [])
@@ -557,7 +574,11 @@ elif page == "Model Predictions":
         if scores:
             comparison = pd.DataFrame(scores).T.sort_values("MAE")
             best_model = comparison.index[0]
-            st.markdown(f"Lowest validation MAE · **{best_model}** · **{comparison.iloc[0]['MAE']:.3f} stars**")
+            leader, error = st.columns([1.5, 1])
+            with leader:
+                st.caption("Lowest validation MAE")
+                st.markdown(f"### {best_model}")
+            error.metric("Average prediction error", f"{comparison.iloc[0]['MAE']:.3f} stars")
             st.dataframe(comparison.round(3), width="stretch")
             st.caption("Ranked by mean absolute error on the same validation restaurants. Lower MAE is better.")
         else:
@@ -1048,34 +1069,49 @@ Then we compare it with the **real** rating:
 
 # PAGE 7 — Conclusion (writing only)
 elif page == "Conclusion":
-    st.subheader("What we found, and what we recommend")
-    st.caption(
-        "Updated evaluation after replacing TabPFN with CPU-compatible LimiX-2M and tuning Random Forest via 5-fold Grid Search."
+    project_hero(
+        "Conclusion", "What we found in Paris restaurant ratings",
+        "Tuned Random Forest led the model comparison. Comparing predicted and actual ratings surfaced 1,326 potential hidden gems.",
     )
-    c1, c2, c3 = st.columns(3)
-    c1.metric("Best Model", "Tuned Random Forest")
-    c2.metric("Validation / Test MAE", "0.364 stars")
-    c3.metric("Validation / Test R²", "0.302")
 
-    st.markdown("""
-**1. A new restaurant's rating can be estimated before any reviews.**
-In our updated lineup, **Tuned Random Forest** (`n_estimators=600`, `max_depth=None`) achieved a **validation MAE of 0.364 stars** (and a consistent hold-out test MAE around **0.36 stars**): on restaurants it had never seen, its prediction was off by roughly a third of a star on average—smaller than one half-star step on TripAdvisor. The close alignment between 5-fold cross-validation (`0.3641`), validation (`0.3640`), and test scores confirms that the model learned genuine structural patterns without overfitting.
+    with st.container(key="conclusion_models"):
+        st.subheader("Tuned Random Forest had the lowest validation error")
+        mae, r_squared = st.columns(2)
+        mae.metric("Validation MAE", "0.364 stars", border=True)
+        r_squared.metric("Validation R²", "0.302", border=True)
+        st.write("The winning forest missed ratings by about a third of a star on average. Its held-out test MAE was also about 0.36 stars.")
+        with st.expander("See the model comparison"):
+            st.dataframe(pd.DataFrame({
+                "Model": ["Tuned Random Forest", "Linear Regression", "Deep Neural Network", "LimiX-2M"],
+                "Validation MAE (stars)": ["0.3640", "0.3732", "0.3803", "0.3808"],
+            }), hide_index=True, width="stretch")
+            st.caption("The tuned forest used 600 trees with no maximum depth. Its five-fold cross-validation MAE was 0.3641 stars.")
 
-**Recommendation for platforms (Beli, Yelp, TripAdvisor, Google Maps):** use the predicted rating to rank **new restaurants** until they collect enough reviews, instead of showing them with no rating or a noisy one. An error of ~0.36 stars is small enough to sort places into "probably great", "probably fine" and "probably weak", but too large to replace real reviews. Once reviews arrive, they should take over.
+    discovery, hours = st.columns([1.12, 1])
+    with discovery, st.container(key="conclusion_discovery"):
+        st.subheader("1,326 potential hidden gems")
+        st.write("These restaurants scored at least half a star above their model prediction. Another **1,341** scored at least half a star below it.")
+        st.write("About **13%** were flagged as overrated across landmark-distance groups. In this analysis, proximity to a landmark did little to distinguish them.")
 
-**2. What drives a rating.** Opening hours and location matter most. Restaurants open fewer hours (under 40 a week: 4.25 stars on average vs. 3.76 for over 80) and 5 days a week (4.29 vs. 3.85 for 7 days) are rated higher, which fits small chef-run bistros vs. all-day cafés and chains.
+    with hours, st.container(key="conclusion_hours"):
+        st.subheader("Shorter opening hours went with higher ratings")
+        fewer, more = st.columns(2)
+        fewer.metric("Under 40 hours a week", "4.25 stars")
+        more.metric("Over 80 hours a week", "3.76 stars")
+        st.caption("Group averages are descriptive. Opening hours and location also ranked highly in the feature analysis.")
 
-**3. Tuned tree ensembles beat lightweight foundation models and deep learning here.** Because TabPFN requires heavy GPU memory on larger tabular samples, we substituted **`LimiX-2M`** (a lightweight, CPU-friendly tabular foundation model, validation MAE **0.3808**). **Tuned Random Forest** (**0.3640** MAE, **0.3019** R²) outperformed `LimiX-2M`, our **Deep Neural Network** (**0.3803** MAE), and **Linear Regression** (**0.3732** MAE): with ~6,400 training restaurants and sparse one-hot encoded location/cuisine features, an ensemble of 600 deep trees captures local non-linear interactions more effectively than data-hungry neural networks or general-purpose foundation models without GPU retrieval.
+    with st.container(key="conclusion_recommendation"):
+        st.subheader("Use predicted ratings as a starting point")
+        st.write(
+            "Platforms could use an estimated rating to help place new listings while reviews come in. "
+            "Diners can use a large positive gap as a reason to take a closer look."
+        )
 
-**4. Hidden gems for diners.** Comparing real and predicted ratings flagged **1,326 hidden gems** (at least 0.5 stars better than expected) and **1,341 overrated** places. We expected restaurants next to landmarks to be overrated "tourist traps", but the data says no: about 13% are overrated at every distance from a landmark. Once location is taken into account, being near the Eiffel Tower does not make a restaurant disappoint more often.
-""")
+    with st.expander("Limitations and next steps"):
+        st.markdown("""
+- The data comes from Paris TripAdvisor listings in May 2021, so it may miss closures, changes, and patterns in other cities.
+- We evaluated restaurants with at least 20 reviews. We haven’t tested performance for newly opened restaurants.
+- Ratings are rounded to half stars, and the inputs leave out details like food and service quality.
 
-    st.markdown("""
-**Limitations**
-- **The data is from May 2021.** Some restaurants have closed or changed since then.
-- **R² is ~0.302:** features known before opening explain about 30.2% of rating differences. The rest comes from food and service quality, which only reviews can measure.
-- **Ratings are rounded to half stars**, which adds noise no model can remove.
-- **One city, one platform:** results may not carry over to other cities or apps.
-
-**Next steps:** connect the app to a live source (such as the Google Places API) for current restaurants and ratings, add features like menu prices or photos, and test the model in other cities.
+A live data source and features such as menu prices could help test whether the findings hold across cities and over time.
 """)
